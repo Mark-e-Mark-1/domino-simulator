@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  base: '/domino-simulator/',
+  base: '/Mark-e-Mark/domino-simulator/',
   server: {
     open: true,
   },
