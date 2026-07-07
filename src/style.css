@@ -1,0 +1,353 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: #0d0d12;
+  color: #e8e8ef;
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+#canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#ui {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 220px;
+  padding: 16px;
+  background: rgba(18, 18, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  backdrop-filter: blur(12px);
+  user-select: none;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+header h1 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+#mode-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(99, 179, 237, 0.18);
+  color: #63b3ed;
+}
+
+#mode-badge.play {
+  background: rgba(104, 211, 145, 0.18);
+  color: #68d391;
+}
+
+#toolbar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.tool-btn {
+  flex: 1;
+  padding: 8px 4px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c8c8d4;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.tool-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.tool-btn.active {
+  background: rgba(99, 179, 237, 0.2);
+  border-color: rgba(99, 179, 237, 0.45);
+  color: #90cdf4;
+}
+
+.tool-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+#actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+#actions button {
+  padding: 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #e0e0ea;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+#actions button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+#actions button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+#actions button.primary {
+  background: rgba(72, 187, 120, 0.25);
+  border-color: rgba(72, 187, 120, 0.5);
+  color: #9ae6b4;
+}
+
+#actions button.primary:hover:not(:disabled) {
+  background: rgba(72, 187, 120, 0.38);
+}
+
+#info {
+  font-size: 0.78rem;
+  color: #8888a0;
+  line-height: 1.5;
+}
+
+#info p + p {
+  margin-top: 4px;
+}
+
+.hint {
+  font-size: 0.72rem;
+  opacity: 0.85;
+}
+
+.play-only {
+  display: none !important;
+}
+
+body.play-mode .setup-hint {
+  display: none;
+}
+
+body.play-mode .play-only {
+  display: flex !important;
+}
+
+body.play-mode p.play-only {
+  display: block !important;
+}
+
+#actions button.toggled {
+  background: rgba(237, 179, 99, 0.25);
+  border-color: rgba(237, 179, 99, 0.5);
+  color: #f6ce8f;
+}
+
+body.play-mode #toolbar .tool-btn {
+  pointer-events: none;
+}
+
+.hidden {
+  display: none !important;
+}
+
+#actions .row {
+  display: flex;
+  gap: 6px;
+}
+
+#actions .row button {
+  flex: 1;
+}
+
+#curve-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+#curve-actions button {
+  padding: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid rgba(237, 179, 99, 0.45);
+  border-radius: 8px;
+  background: rgba(237, 179, 99, 0.15);
+  color: #f6ce8f;
+  cursor: pointer;
+}
+
+#curve-actions button:hover {
+  background: rgba(237, 179, 99, 0.28);
+}
+
+/* ---- Layout library panel ---- */
+
+#library {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 240px;
+  background: rgba(18, 18, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  backdrop-filter: blur(12px);
+  user-select: none;
+  overflow: hidden;
+}
+
+#library header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  margin-bottom: 0;
+  cursor: pointer;
+}
+
+#library h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+#btn-library-toggle {
+  border: none;
+  background: none;
+  color: #8888a0;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+#library-body {
+  padding: 0 14px 14px;
+}
+
+#library.collapsed #library-body {
+  display: none;
+}
+
+#library h3 {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8888a0;
+  margin: 12px 0 6px;
+}
+
+.save-row {
+  display: flex;
+  gap: 6px;
+}
+
+.save-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  font-size: 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #e8e8ef;
+}
+
+.save-row input::placeholder {
+  color: #66667a;
+}
+
+.save-row button {
+  padding: 8px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border: 1px solid rgba(99, 179, 237, 0.45);
+  border-radius: 8px;
+  background: rgba(99, 179, 237, 0.18);
+  color: #90cdf4;
+  cursor: pointer;
+}
+
+.save-row button:hover {
+  background: rgba(99, 179, 237, 0.3);
+}
+
+#library ul {
+  list-style: none;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+#library li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: #c8c8d4;
+  cursor: pointer;
+}
+
+#library li:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+#library li .meta {
+  font-size: 0.68rem;
+  color: #8888a0;
+  white-space: nowrap;
+}
+
+#library li .del {
+  border: none;
+  background: none;
+  color: #8888a0;
+  font-size: 0.85rem;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+#library li .del:hover {
+  color: #fc8181;
+}
+
+body.play-mode #library {
+  opacity: 0.4;
+  pointer-events: none;
+}
