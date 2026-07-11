@@ -46,7 +46,7 @@ export function chainUpstream(rotY: number): { x: number; z: number } {
 
 export type AppMode = 'setup' | 'play';
 
-export type Tool = 'place' | 'line' | 'curve' | 'delete';
+export type Tool = 'place' | 'line' | 'curve' | 'delete' | 'trigger';
 
 export interface DominoRecord {
   id: number;
@@ -55,6 +55,22 @@ export interface DominoRecord {
   z: number;
   /** Rotation around Y axis in radians — 0 means chain runs along +X. */
   rotY: number;
+}
+
+export interface LayoutPose {
+  x: number;
+  z: number;
+  rotY: number;
+}
+
+/** Serializable layout including which piece starts the chain. */
+export interface LayoutSnapshot {
+  version: 2;
+  dominos: LayoutPose[];
+  /** Index into `dominos` for the start piece (−1 if none). */
+  triggerIndex: number;
+  /** +1 or −1 — flips the Start arrow / push direction. */
+  pushSign: 1 | -1;
 }
 
 export interface SavedLayout {

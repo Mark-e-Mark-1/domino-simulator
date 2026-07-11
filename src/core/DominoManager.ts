@@ -3,9 +3,12 @@ import {
   chainForward,
   rotYFromDirection,
   type DominoRecord,
+  type LayoutPose,
+  type LayoutSnapshot,
 } from '../types/layout';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { SceneManager } from '../rendering/SceneManager';
+import { computeCurvePoses, computeLinePoses } from './placement';
 
 const SNAP = 0.005;
 const CENTER_Y = DOMINO.height / 2;
@@ -13,6 +16,11 @@ const CENTER_Y = DOMINO.height / 2;
 export class DominoManager {
   private dominos: DominoRecord[] = [];
   private nextId = 1;
+  private triggerId: number | null = null;
+  /** +1 / −1 flips the Start arrow and simulation push. */
+  private pushSign: 1 | -1 = 1;
+  /** Dominos already flicked by cross-branch seeding (avoid repeat impulses). */
+  private branchSeeded = new Set<number>();
 
   constructor(
     private scene: SceneManager,
@@ -27,12 +35,40 @@ export class DominoManager {
     return this.dominos;
   }
 
-  snap(value: number): number {
-    return Math.round(value / SNAP) * SNAP;
+  getTriggerId(): number | null {
+    return this.triggerId;
   }
 
-  dominoCenter(x: number, z: number, rotY = 0): { x: number; y: number; z: number; rotY: number } {
-    return { x, y: CENTER_Y, z, rotY };
+  getPushSign(): 1 | -1 {
+    return this.pushSign;
+  }
+
+  /**
+   * Select which domino starts the chain. Clicking the same piece again
+   * flips the push direction.
+   */
+  setTrigger(id: number): boolean {
+    if (!this.dominos.some((d) => d.id === id)) return false;
+    if (this.triggerId === id) {
+      this.pushSign = this.pushSign === 1 ? -1 : 1;
+    } else {
+      this.triggerId = id;
+      this.pushSign = 1;
+    }
+    this.syncTriggerMarker();
+    return true;
+  }
+
+  /** Flip the Start arrow without changing which piece is selected. */
+  togglePushDirection(): boolean {
+    if (this.triggerId === null) return false;
+    this.pushSign = this.pushSign === 1 ? -1 : 1;
+    this.syncTriggerMarker();
+    return true;
+  }
+
+  snap(value: number): number {
+    return Math.round(value / SNAP) * SNAP;
   }
 
   addDomino(x: number, z: number, rotY = 0, chainSnap = true): DominoRecord | null {
@@ -51,10 +87,11 @@ export class DominoManager {
     };
     this.dominos.push(record);
     this.scene.addDominoMesh(record.id, record.x, record.y, record.z, record.rotY);
+    if (this.triggerId === null) this.triggerId = record.id;
+    this.syncTriggerMarker();
     return record;
   }
 
-  /** Snap a click near an existing domino to the next valid chain slot. */
   private snapToChainSlot(
     x: number,
     z: number,
@@ -89,69 +126,21 @@ export class DominoManager {
   }
 
   addLine(x1: number, z1: number, x2: number, z2: number): number {
-    const dx = x2 - x1;
-    const dz = z2 - z1;
-    const length = Math.hypot(dx, dz);
-    if (length < DOMINO.spacing * 0.5) {
-      return this.addDomino(x1, z1) ? 1 : 0;
-    }
-
-    const count = Math.max(2, Math.floor(length / DOMINO.spacing) + 1);
-    const rotY = rotYFromDirection(dx, dz);
     let placed = 0;
-    for (let i = 0; i < count; i++) {
-      const t = i / (count - 1);
-      const x = x1 + dx * t;
-      const z = z1 + dz * t;
-      if (this.addDomino(x, z, rotY, false)) placed++;
+    for (const pose of computeLinePoses(x1, z1, x2, z2)) {
+      if (this.addDomino(pose.x, pose.z, pose.rotY, false)) placed++;
     }
     return placed;
   }
 
-  /**
-   * Place dominos along a smooth Catmull-Rom spline through the waypoints,
-   * spaced evenly and oriented face-to-face along the curve tangent.
-   */
   addCurve(points: Array<{ x: number; z: number }>): number {
-    if (points.length < 2) return 0;
-    if (points.length === 2) {
-      return this.addLine(points[0].x, points[0].z, points[1].x, points[1].z);
-    }
-
-    // Densely sample the spline, then walk it at chain spacing
-    const dense: Array<{ x: number; z: number }> = [];
-    const segments = points.length - 1;
-    const samplesPerSegment = 64;
-    for (let s = 0; s < segments; s++) {
-      const p0 = points[Math.max(0, s - 1)];
-      const p1 = points[s];
-      const p2 = points[s + 1];
-      const p3 = points[Math.min(points.length - 1, s + 2)];
-      for (let i = 0; i < samplesPerSegment; i++) {
-        const t = i / samplesPerSegment;
-        dense.push(catmullRom(p0, p1, p2, p3, t));
-      }
-    }
-    dense.push(points[points.length - 1]);
-
     let placed = 0;
-    let prev: { x: number; z: number } | null = null;
-    let acc = 0;
-    for (let i = 1; i < dense.length; i++) {
-      const a = dense[i - 1];
-      const b = dense[i];
-      acc += Math.hypot(b.x - a.x, b.z - a.z);
-      if (prev === null || acc >= DOMINO.spacing) {
-        const rotY = rotYFromDirection(b.x - a.x, b.z - a.z);
-        if (this.addDomino(b.x, b.z, rotY, false)) placed++;
-        prev = b;
-        acc = 0;
-      }
+    for (const pose of computeCurvePoses(points)) {
+      if (this.addDomino(pose.x, pose.z, pose.rotY, false)) placed++;
     }
     return placed;
   }
 
-  /** Centroid and bounding radius of the layout on the XZ plane. */
   getBounds(): { x: number; z: number; radius: number } {
     if (this.dominos.length === 0) return { x: 0, z: 0, radius: 0.5 };
     let cx = 0;
@@ -173,17 +162,55 @@ export class DominoManager {
     return this.dominos.find((d) => d.id === id);
   }
 
-  /** Serializable snapshot of the current layout. */
-  toRecords(): Array<{ x: number; z: number; rotY: number }> {
+  /** Poses only — used by samples and simple callers. */
+  toRecords(): LayoutPose[] {
     return this.dominos.map((d) => ({ x: d.x, z: d.z, rotY: d.rotY }));
   }
 
-  /** Replace the current layout with the given records. */
-  loadRecords(records: Array<{ x: number; z: number; rotY: number }>): void {
+  /** Full snapshot including start piece and push direction. */
+  toSnapshot(): LayoutSnapshot {
+    this.ensureTrigger();
+    const triggerIndex =
+      this.triggerId === null
+        ? -1
+        : this.dominos.findIndex((d) => d.id === this.triggerId);
+    return {
+      version: 2,
+      dominos: this.toRecords(),
+      triggerIndex,
+      pushSign: this.pushSign,
+    };
+  }
+
+  loadRecords(records: LayoutPose[]): void {
+    this.loadSnapshot({
+      version: 2,
+      dominos: records,
+      triggerIndex: records.length > 0 ? 0 : -1,
+      pushSign: 1,
+    });
+  }
+
+  loadSnapshot(snapshot: LayoutSnapshot | { dominos: LayoutPose[] }): void {
+    const dominos = snapshot.dominos;
+    const triggerIndex =
+      'triggerIndex' in snapshot && typeof snapshot.triggerIndex === 'number'
+        ? snapshot.triggerIndex
+        : dominos.length > 0
+          ? 0
+          : -1;
+    const pushSign: 1 | -1 =
+      'pushSign' in snapshot && snapshot.pushSign === -1 ? -1 : 1;
+
     this.clear();
-    for (const r of records) {
+    for (const r of dominos) {
       this.addDomino(r.x, r.z, r.rotY, false);
     }
+    if (triggerIndex >= 0 && triggerIndex < this.dominos.length) {
+      this.triggerId = this.dominos[triggerIndex].id;
+    }
+    this.pushSign = pushSign;
+    this.syncTriggerMarker();
   }
 
   removeDomino(id: number): boolean {
@@ -191,6 +218,11 @@ export class DominoManager {
     if (idx === -1) return false;
     this.dominos.splice(idx, 1);
     this.scene.removeDominoMesh(id);
+    if (this.triggerId === id) {
+      this.triggerId = this.dominos[0]?.id ?? null;
+      this.pushSign = 1;
+    }
+    this.syncTriggerMarker();
     return true;
   }
 
@@ -199,46 +231,74 @@ export class DominoManager {
       this.scene.removeDominoMesh(d.id);
     }
     this.dominos = [];
+    this.triggerId = null;
+    this.pushSign = 1;
+    this.syncTriggerMarker();
   }
 
-  /**
-   * Spawn physics bodies and return the lead domino to push.
-   * The lead is the first-placed domino; the push aims at the next piece in
-   * placement order so the chain always starts from its true beginning.
-   */
   beginSimulation(): { id: number; dirX: number; dirZ: number } | null {
     if (this.dominos.length === 0) return null;
+    this.ensureTrigger();
+    this.branchSeeded.clear();
 
     this.physics.startSimulation();
     for (const d of this.dominos) {
       this.physics.addDomino(d.id, d.x, d.y, d.z, d.rotY);
     }
 
-    const lead = this.dominos[0];
-    let dir = chainForward(lead.rotY);
-    if (this.dominos.length > 1) {
-      const next = this.dominos[1];
-      const dx = next.x - lead.x;
-      const dz = next.z - lead.z;
-      const len = Math.hypot(dx, dz);
-      if (len > 1e-6) {
-        dir = { x: dx / len, z: dz / len };
-      }
-    }
+    const lead =
+      this.dominos.find((d) => d.id === this.triggerId) ?? this.dominos[0];
+    const dir = this.resolvePushDirection(lead);
+    this.branchSeeded.add(lead.id);
+    this.scene.setTriggerMarker(false);
     return { id: lead.id, dirX: dir.x, dirZ: dir.z };
   }
 
   endSimulation(): void {
     this.physics.clear();
+    this.branchSeeded.clear();
     for (const d of this.dominos) {
-      this.scene.syncMeshFromBody(
-        d.id,
-        { x: d.x, y: d.y, z: d.z },
-        { x: 0, y: Math.sin(d.rotY / 2), z: 0, w: Math.cos(d.rotY / 2) },
-      );
-      const mesh = this.scene.dominoMeshes.get(d.id);
-      if (mesh) {
-        mesh.rotation.set(0, d.rotY, 0);
+      this.scene.resetDominoPose(d.id, d.x, d.y, d.z, d.rotY);
+    }
+    this.syncTriggerMarker();
+  }
+
+  propagateCrossFalls(
+    newlyFallen: ReadonlyArray<{ id: number; x: number; z: number }>,
+  ): void {
+    if (newlyFallen.length === 0) return;
+
+    const knockRadius = DOMINO.spacing * 1.85;
+
+    for (const f of newlyFallen) {
+      const fallen = this.getById(f.id);
+      if (!fallen) continue;
+      const fallenFwd = chainForward(fallen.rotY);
+
+      for (const d of this.dominos) {
+        if (d.id === fallen.id) continue;
+        if (this.branchSeeded.has(d.id)) continue;
+
+        const dist = Math.hypot(d.x - fallen.x, d.z - fallen.z);
+        if (dist > knockRadius || dist < DOMINO.thickness * 0.4) continue;
+
+        const dFwd = chainForward(d.rotY);
+        const align = Math.abs(fallenFwd.x * dFwd.x + fallenFwd.z * dFwd.z);
+        if (align > 0.5) continue;
+
+        const body = this.physics.getBody(d.id);
+        if (!body) continue;
+        const r = body.rotation();
+        const upY = 1 - 2 * (r.x * r.x + r.z * r.z);
+        if (upY < 0.9) continue;
+
+        const awayX = d.x - fallen.x;
+        const awayZ = d.z - fallen.z;
+        const along = awayX * dFwd.x + awayZ * dFwd.z;
+        const dir = along >= 0 ? dFwd : { x: -dFwd.x, z: -dFwd.z };
+
+        this.physics.pushDomino(d.id, dir.x, dir.z);
+        this.branchSeeded.add(d.id);
       }
     }
   }
@@ -251,33 +311,57 @@ export class DominoManager {
     }
   }
 
+  syncTriggerMarker(): void {
+    this.ensureTrigger();
+    if (this.triggerId === null) {
+      this.scene.setTriggerMarker(false);
+      return;
+    }
+    const lead = this.dominos.find((d) => d.id === this.triggerId);
+    if (!lead) {
+      this.scene.setTriggerMarker(false);
+      return;
+    }
+    const dir = this.resolvePushDirection(lead);
+    this.scene.setTriggerMarker(true, lead.x, lead.y, lead.z, dir.x, dir.z);
+  }
+
+  private ensureTrigger(): void {
+    if (this.triggerId !== null && this.dominos.some((d) => d.id === this.triggerId)) {
+      return;
+    }
+    this.triggerId = this.dominos[0]?.id ?? null;
+    this.pushSign = 1;
+  }
+
+  private resolvePushDirection(lead: DominoRecord): { x: number; z: number } {
+    const fwd = chainForward(lead.rotY);
+    const maxDist = DOMINO.spacing * 2.5;
+    let bestFwd: { dx: number; dz: number; dist: number } | null = null;
+    let bestAny: { dx: number; dz: number; dist: number } | null = null;
+
+    for (const d of this.dominos) {
+      if (d.id === lead.id) continue;
+      const dx = d.x - lead.x;
+      const dz = d.z - lead.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1e-6 || dist > maxDist) continue;
+      if (!bestAny || dist < bestAny.dist) bestAny = { dx, dz, dist };
+      const along = dx * fwd.x + dz * fwd.z;
+      if (along > 0 && (!bestFwd || dist < bestFwd.dist)) {
+        bestFwd = { dx, dz, dist };
+      }
+    }
+
+    const pick = bestFwd ?? bestAny;
+    const dir = pick
+      ? { x: pick.dx / pick.dist, z: pick.dz / pick.dist }
+      : fwd;
+    return { x: dir.x * this.pushSign, z: dir.z * this.pushSign };
+  }
+
   private isOccupied(x: number, z: number): boolean {
     const minDist = DOMINO.spacing * 0.75;
     return this.dominos.some((d) => Math.hypot(d.x - x, d.z - z) < minDist);
   }
-}
-
-function catmullRom(
-  p0: { x: number; z: number },
-  p1: { x: number; z: number },
-  p2: { x: number; z: number },
-  p3: { x: number; z: number },
-  t: number,
-): { x: number; z: number } {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return {
-    x:
-      0.5 *
-      (2 * p1.x +
-        (-p0.x + p2.x) * t +
-        (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
-        (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
-    z:
-      0.5 *
-      (2 * p1.z +
-        (-p0.z + p2.z) * t +
-        (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 +
-        (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3),
-  };
 }

@@ -6,13 +6,23 @@ import {
 } from './cameras/CinematicDirector';
 import { WaveTracker } from './cameras/WaveTracker';
 import { DominoManager } from './core/DominoManager';
-import { LayoutStore } from './core/LayoutStore';
+import {
+  LayoutStore,
+  parseImportDocument,
+  toExportDocument,
+} from './core/LayoutStore';
+import {
+  computeCurvePoses,
+  computeLinePoses,
+  sampleCurvePath,
+} from './core/placement';
 import { SAMPLE_LAYOUTS } from './layouts/samples';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { SceneManager } from './rendering/SceneManager';
-import type { AppMode, Tool } from './types/layout';
+import type { AppMode, LayoutSnapshot, Tool } from './types/layout';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
+const appRoot = document.getElementById('app')!;
 const modeBadge = document.getElementById('mode-badge')!;
 const dominoCountEl = document.getElementById('domino-count')!;
 const btnPlay = document.getElementById('btn-play') as HTMLButtonElement;
@@ -21,6 +31,9 @@ const btnClear = document.getElementById('btn-clear') as HTMLButtonElement;
 const btnUndo = document.getElementById('btn-undo') as HTMLButtonElement;
 const btnRedo = document.getElementById('btn-redo') as HTMLButtonElement;
 const btnSave = document.getElementById('btn-save') as HTMLButtonElement;
+const btnExport = document.getElementById('btn-export') as HTMLButtonElement;
+const btnImport = document.getElementById('btn-import') as HTMLButtonElement;
+const importFile = document.getElementById('import-file') as HTMLInputElement;
 const layoutNameInput = document.getElementById('layout-name') as HTMLInputElement;
 const sampleList = document.getElementById('sample-list')!;
 const savedList = document.getElementById('saved-list')!;
@@ -32,9 +45,14 @@ const btnCurveFinish = document.getElementById('btn-curve-finish') as HTMLButton
 const btnCurveCancel = document.getElementById('btn-curve-cancel') as HTMLButtonElement;
 const toolButtons = document.querySelectorAll<HTMLButtonElement>('.tool-btn');
 
+const btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement;
+const btnFullscreenHud = document.getElementById('btn-fullscreen-hud') as HTMLButtonElement;
 const btnSlowmo = document.getElementById('btn-slowmo') as HTMLButtonElement;
 const btnCinematic = document.getElementById('btn-cinematic') as HTMLButtonElement;
 const shotLabel = document.getElementById('shot-label')!;
+const fallCounter = document.getElementById('fall-counter')!;
+const fallenCountEl = document.getElementById('fallen-count')!;
+const fallenTotalEl = document.getElementById('fallen-total')!;
 
 const scene = new SceneManager(canvas);
 const physics = new PhysicsWorld();
@@ -54,14 +72,17 @@ let slowMo = false;
 let manualOrbit = false;
 let savedCameraPos: { x: number; y: number; z: number } | null = null;
 let savedCameraTarget: { x: number; y: number; z: number } | null = null;
+let hudHideTimer: number | null = null;
+let hudPinned = false;
+const HUD_IDLE_MS = 2400;
 
-type LayoutSnapshot = Array<{ x: number; z: number; rotY: number }>;
-const undoStack: LayoutSnapshot[] = [];
-const redoStack: LayoutSnapshot[] = [];
+type UndoSnapshot = LayoutSnapshot;
+const undoStack: UndoSnapshot[] = [];
+const redoStack: UndoSnapshot[] = [];
 const UNDO_LIMIT = 50;
 
 function pushUndo(): void {
-  undoStack.push(dominos.toRecords());
+  undoStack.push(dominos.toSnapshot());
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   redoStack.length = 0;
   updateUI();
@@ -70,16 +91,16 @@ function pushUndo(): void {
 function undo(): void {
   const prev = undoStack.pop();
   if (!prev) return;
-  redoStack.push(dominos.toRecords());
-  dominos.loadRecords(prev);
+  redoStack.push(dominos.toSnapshot());
+  dominos.loadSnapshot(prev);
   updateUI();
 }
 
 function redo(): void {
   const next = redoStack.pop();
   if (!next) return;
-  undoStack.push(dominos.toRecords());
-  dominos.loadRecords(next);
+  undoStack.push(dominos.toSnapshot());
+  dominos.loadSnapshot(next);
   updateUI();
 }
 
@@ -87,6 +108,8 @@ async function boot(): Promise<void> {
   await physics.init();
   dominos.loadRecords(SAMPLE_LAYOUTS[0].dominos);
   renderLibrary();
+  updateFullscreenButton();
+  document.body.classList.add('hud-visible');
   updateUI();
   requestAnimationFrame(tick);
 }
@@ -102,16 +125,44 @@ function setMode(next: AppMode): void {
   btnPlay.disabled = mode === 'play' || dominos.count === 0;
   btnReset.disabled = mode === 'setup';
   btnClear.disabled = mode === 'play';
-  if (mode === 'play') cancelCurve();
+  if (mode === 'play') {
+    cancelCurve();
+    scene.clearDrawPreview();
+    revealHud(true);
+  } else {
+    clearHudTimer();
+    document.body.classList.add('hud-visible');
+    hudPinned = false;
+    dominos.syncTriggerMarker();
+  }
 }
 
 function setTool(next: Tool): void {
   tool = next;
   lineStart = null;
   if (tool !== 'curve') cancelCurve();
+  scene.clearDrawPreview();
   toolButtons.forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   });
+}
+
+function clearHudTimer(): void {
+  if (hudHideTimer !== null) {
+    window.clearTimeout(hudHideTimer);
+    hudHideTimer = null;
+  }
+}
+
+/** Show setup/play panels; in play they auto-hide after idle unless pinned. */
+function revealHud(autoHide: boolean): void {
+  document.body.classList.add('hud-visible');
+  clearHudTimer();
+  if (!autoHide || mode !== 'play' || hudPinned) return;
+  hudHideTimer = window.setTimeout(() => {
+    document.body.classList.remove('hud-visible');
+    hudHideTimer = null;
+  }, HUD_IDLE_MS);
 }
 
 function updateUI(): void {
@@ -119,6 +170,12 @@ function updateUI(): void {
   btnPlay.disabled = mode === 'play' || dominos.count === 0;
   btnUndo.disabled = undoStack.length === 0 || mode === 'play';
   btnRedo.disabled = redoStack.length === 0 || mode === 'play';
+}
+
+function updateFallCounter(fallen: number, total: number): void {
+  fallenCountEl.textContent = String(fallen);
+  fallenTotalEl.textContent = String(total);
+  fallCounter.classList.toggle('complete', total > 0 && fallen >= total);
 }
 
 /* ---- Curve tool ---- */
@@ -135,6 +192,7 @@ function finishCurve(): void {
 function cancelCurve(): void {
   curvePoints = [];
   scene.clearMarkers();
+  scene.clearDrawPreview();
   curveActions.classList.add('hidden');
 }
 
@@ -146,6 +204,7 @@ function play(): void {
   if (trigger === null) return;
 
   setMode('play');
+  updateFallCounter(0, dominos.count);
 
   for (let i = 0; i < 10; i++) {
     physics.step(1 / 120);
@@ -158,7 +217,12 @@ function play(): void {
 
   const lead = dominos.getById(trigger.id);
   const bounds = dominos.getBounds();
-  waveTracker.reset(lead?.x ?? bounds.x, lead?.z ?? bounds.z);
+  waveTracker.reset(
+    lead?.x ?? bounds.x,
+    lead?.z ?? bounds.z,
+    trigger.dirX,
+    trigger.dirZ,
+  );
   director.begin(scene.camera, bounds, bounds.radius);
   manualOrbit = false;
   slowMo = false;
@@ -189,13 +253,17 @@ function updatePlaybackUI(): void {
   btnSlowmo.classList.toggle('toggled', slowMo);
   btnCinematic.classList.toggle('toggled', director.auto && !manualOrbit);
   btnCinematic.textContent = manualOrbit
-    ? '🎥 Orbit'
-    : director.auto
-      ? '🎥 Auto'
-      : '🎥 Manual';
+    ? '🎥 Free'
+    : director.boardOrbit
+      ? '🎥 Tour'
+      : director.auto
+        ? '🎥 Auto'
+        : '🎥 Manual';
   shotLabel.textContent = manualOrbit
     ? 'Camera: Free Orbit'
-    : `Camera: ${SHOT_LABELS[director.shot]}`;
+    : director.boardOrbit
+      ? `Tour: ${SHOT_LABELS[director.shot]}`
+      : `Camera: ${SHOT_LABELS[director.shot]}`;
 }
 
 function toggleSlowMo(): void {
@@ -205,13 +273,23 @@ function toggleSlowMo(): void {
 
 function enableAutoCamera(): void {
   manualOrbit = false;
+  director.boardOrbit = false;
   director.auto = true;
+  scene.setControlsEnabled(false);
+  updatePlaybackUI();
+}
+
+function enableBoardOrbit(): void {
+  manualOrbit = false;
+  director.enableBoardOrbit();
   scene.setControlsEnabled(false);
   updatePlaybackUI();
 }
 
 function enableManualOrbit(): void {
   manualOrbit = true;
+  director.boardOrbit = false;
+  director.auto = false;
   scene.controls.target.set(
     waveTrackerState.x,
     0.02,
@@ -222,6 +300,27 @@ function enableManualOrbit(): void {
 }
 
 let waveTrackerState = { x: 0, z: 0 };
+
+function updateFullscreenButton(): void {
+  const active = !!document.fullscreenElement;
+  const label = active ? 'Exit Full Screen' : 'Full Screen';
+  btnFullscreen.textContent = active ? '⛶ Exit Full Screen' : '⛶ Full Screen';
+  btnFullscreen.title = `${label} (F)`;
+  btnFullscreenHud.textContent = active ? '🗗' : '⛶';
+  btnFullscreenHud.title = `${label} (F)`;
+}
+
+async function toggleFullscreen(): Promise<void> {
+  try {
+    if (!document.fullscreenElement) {
+      await appRoot.requestFullscreen();
+    } else {
+      await document.exitFullscreen();
+    }
+  } catch {
+    alert('Full screen is not supported or was blocked by your browser.');
+  }
+}
 
 function clearAll(): void {
   if (dominos.count > 0) pushUndo();
@@ -245,7 +344,13 @@ function renderLibrary(): void {
     li.addEventListener('click', () => {
       if (mode === 'play') return;
       pushUndo();
-      dominos.loadRecords(sample.dominos);
+      dominos.loadSnapshot({
+        version: 2,
+        dominos: sample.dominos,
+        triggerIndex:
+          sample.triggerIndex ?? (sample.dominos.length > 0 ? 0 : -1),
+        pushSign: sample.pushSign ?? 1,
+      });
       updateUI();
     });
     sampleList.appendChild(li);
@@ -274,7 +379,7 @@ function renderLibrary(): void {
     li.addEventListener('click', () => {
       if (mode === 'play') return;
       pushUndo();
-      dominos.loadRecords(layout.dominos);
+      dominos.loadSnapshot(layout);
       layoutNameInput.value = layout.name;
       updateUI();
     });
@@ -285,9 +390,41 @@ function renderLibrary(): void {
 function saveCurrentLayout(): void {
   const name = layoutNameInput.value.trim() || `Layout ${new Date().toLocaleString()}`;
   if (dominos.count === 0) return;
-  store.save(name, dominos.toRecords());
+  store.save(name, dominos.toSnapshot());
   layoutNameInput.value = name;
   renderLibrary();
+}
+
+function exportCurrentLayout(): void {
+  if (dominos.count === 0) return;
+  const name = layoutNameInput.value.trim() || 'domino-layout';
+  const blob = new Blob(
+    [toExportDocument(name, dominos.toSnapshot())],
+    { type: 'application/json' },
+  );
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${name.replace(/[^\w\-]+/g, '_').slice(0, 40)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importLayoutFile(file: File): void {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const parsed = parseImportDocument(String(reader.result ?? ''));
+    if (!parsed) {
+      alert('Could not read that layout file.');
+      return;
+    }
+    if (mode === 'play') return;
+    pushUndo();
+    dominos.loadSnapshot(parsed.snapshot);
+    layoutNameInput.value = parsed.name;
+    updateUI();
+  };
+  reader.readAsText(file);
 }
 
 /* ---- Input ---- */
@@ -301,6 +438,14 @@ canvas.addEventListener('pointerdown', (e) => {
       pushUndo();
       dominos.removeDomino(id);
       updateUI();
+    }
+    return;
+  }
+
+  if (tool === 'trigger') {
+    const id = scene.raycastDomino(e.clientX, e.clientY);
+    if (id !== null) {
+      dominos.setTrigger(id);
     }
     return;
   }
@@ -319,11 +464,13 @@ canvas.addEventListener('pointerdown', (e) => {
     if (!lineStart) {
       lineStart = { x: dominos.snap(hit.x), z: dominos.snap(hit.z) };
       scene.addMarker(lineStart.x, lineStart.z);
+      scene.clearDrawPreview();
     } else {
       pushUndo();
       dominos.addLine(lineStart.x, lineStart.z, hit.x, hit.z);
       lineStart = null;
       scene.clearMarkers();
+      scene.clearDrawPreview();
       updateUI();
     }
     return;
@@ -333,22 +480,89 @@ canvas.addEventListener('pointerdown', (e) => {
     curvePoints.push({ x: hit.x, z: hit.z });
     scene.addMarker(hit.x, hit.z);
     curveActions.classList.toggle('hidden', curvePoints.length < 2);
+    updateDrawPreview(null);
   }
 });
+
+function updateDrawPreview(cursor: { x: number; z: number } | null): void {
+  if (tool === 'line' && lineStart) {
+    const end = cursor ?? lineStart;
+    const poses = computeLinePoses(lineStart.x, lineStart.z, end.x, end.z);
+    scene.setDrawPreview(poses, [
+      { x: lineStart.x, z: lineStart.z },
+      { x: end.x, z: end.z },
+    ]);
+    return;
+  }
+
+  if (tool === 'curve' && curvePoints.length > 0) {
+    const pts = cursor ? [...curvePoints, cursor] : curvePoints;
+    if (pts.length < 2) {
+      scene.clearDrawPreview();
+      return;
+    }
+    scene.setDrawPreview(computeCurvePoses(pts), sampleCurvePath(pts));
+    return;
+  }
+
+  scene.clearDrawPreview();
+}
+
+canvas.addEventListener('pointermove', (e) => {
+  if (mode === 'play') {
+    revealHud(true);
+    return;
+  }
+  if (tool !== 'line' && tool !== 'curve') return;
+  if (tool === 'line' && !lineStart) return;
+  if (tool === 'curve' && curvePoints.length === 0) return;
+
+  const hit = scene.raycastTable(e.clientX, e.clientY);
+  if (!hit) return;
+  updateDrawPreview({ x: hit.x, z: hit.z });
+});
+
+for (const el of [document.getElementById('ui')!, libraryPanel]) {
+  el.addEventListener('pointerenter', () => {
+    if (mode !== 'play') return;
+    hudPinned = true;
+    revealHud(false);
+  });
+  el.addEventListener('pointerleave', () => {
+    if (mode !== 'play') return;
+    hudPinned = false;
+    revealHud(true);
+  });
+}
 
 btnPlay.addEventListener('click', play);
 btnReset.addEventListener('click', reset);
 btnSlowmo.addEventListener('click', toggleSlowMo);
 btnCinematic.addEventListener('click', () => {
-  if (manualOrbit || !director.auto) enableAutoCamera();
-  else enableManualOrbit();
+  // Tour → Auto → Free → Tour
+  if (director.boardOrbit) enableAutoCamera();
+  else if (director.auto) enableManualOrbit();
+  else enableBoardOrbit();
 });
 btnClear.addEventListener('click', clearAll);
 btnUndo.addEventListener('click', undo);
 btnRedo.addEventListener('click', redo);
 btnSave.addEventListener('click', saveCurrentLayout);
+btnExport.addEventListener('click', exportCurrentLayout);
+btnImport.addEventListener('click', () => importFile.click());
+importFile.addEventListener('change', () => {
+  const file = importFile.files?.[0];
+  if (file) importLayoutFile(file);
+  importFile.value = '';
+});
 btnCurveFinish.addEventListener('click', finishCurve);
 btnCurveCancel.addEventListener('click', cancelCurve);
+btnFullscreen.addEventListener('click', () => void toggleFullscreen());
+btnFullscreenHud.addEventListener('click', () => void toggleFullscreen());
+document.addEventListener('fullscreenchange', () => {
+  updateFullscreenButton();
+  scene.resize();
+});
 
 libraryToggle.addEventListener('click', () => {
   libraryPanel.classList.toggle('collapsed');
@@ -365,11 +579,21 @@ toolButtons.forEach((btn) => {
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
 
+  if (e.key === 'f' || e.key === 'F') {
+    e.preventDefault();
+    void toggleFullscreen();
+    return;
+  }
+
   if (mode === 'play') {
     if (e.key === 'Escape' || e.key === 'r' || e.key === 'R') reset();
     if (e.key === 's' || e.key === 'S') toggleSlowMo();
-    if (e.key === 'c' || e.key === 'C') enableAutoCamera();
+    if (e.key === 'c' || e.key === 'C') {
+      if (director.auto) enableBoardOrbit();
+      else enableAutoCamera();
+    }
     if (e.key === 'm' || e.key === 'M') enableManualOrbit();
+    if (e.key === 't' || e.key === 'T') enableBoardOrbit();
     const digit = parseInt(e.key, 10);
     if (digit >= 1 && digit <= SHOT_NAMES.length) {
       manualOrbit = false;
@@ -396,11 +620,17 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '2') setTool('line');
   if (e.key === '3') setTool('curve');
   if (e.key === '4') setTool('delete');
+  if (e.key === '5') setTool('trigger');
+  if ((e.key === 'd' || e.key === 'D') && tool === 'trigger') {
+    e.preventDefault();
+    dominos.togglePushDirection();
+  }
   if (e.key === 'Enter' && tool === 'curve') finishCurve();
   if (e.key === 'Escape') {
     cancelCurve();
     lineStart = null;
     scene.clearMarkers();
+    scene.clearDrawPreview();
   }
   if (e.key === ' ') {
     e.preventDefault();
@@ -419,20 +649,30 @@ function tick(now: number): void {
 
     const wave = waveTracker.update(simDt, dominos.getAll(), physics);
     waveTrackerState = { x: wave.x, z: wave.z };
+    dominos.propagateCrossFalls(wave.newlyFallen);
+    updateFallCounter(wave.fallenCount, dominos.count);
     if (!manualOrbit) {
       const prevShot = director.shot;
       director.update(dt, scene.camera, wave);
       if (director.shot !== prevShot) updatePlaybackUI();
     }
 
-    // One click per toppled domino; simultaneous topples get spread over a
-    // few milliseconds so dense cascades sound like a rattle, not a pop
-    wave.newlyFallen.forEach((f, i) => {
-      const pan = Math.max(-1, Math.min(1, f.x * 0.6));
-      const strength = 0.4 + Math.random() * 0.35;
-      const jitter = slowMo ? 0.03 : 0.012;
-      audio.playTap(strength, pan, i * jitter + Math.random() * 0.004);
-    });
+    // Prefer real collision impacts; tip taps are a quieter fallback
+    const collisions = physics.drainCollisions();
+    if (collisions.length > 0) {
+      collisions.forEach((hit, i) => {
+        const pan = Math.max(-1, Math.min(1, hit.x * 0.6));
+        const jitter = slowMo ? 0.025 : 0.01;
+        audio.playTap(hit.strength, pan, i * jitter + Math.random() * 0.003);
+      });
+    } else {
+      wave.newlyFallen.forEach((f, i) => {
+        const pan = Math.max(-1, Math.min(1, f.x * 0.6));
+        const strength = 0.28 + Math.random() * 0.2;
+        const jitter = slowMo ? 0.03 : 0.012;
+        audio.playTap(strength, pan, i * jitter + Math.random() * 0.004);
+      });
+    }
   }
 
   scene.render();

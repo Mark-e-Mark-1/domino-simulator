@@ -1,9 +1,12 @@
 import { DOMINO, rotYFromDirection } from '../types/layout';
+import crazy2Data from './data/crazy2.json';
 
 export interface SampleLayout {
   name: string;
   description: string;
   dominos: Array<{ x: number; z: number; rotY: number }>;
+  triggerIndex?: number;
+  pushSign?: 1 | -1;
 }
 
 type Pt = { x: number; z: number };
@@ -72,10 +75,11 @@ function spiral(): SampleLayout {
     const radius = 0.12 + t * 0.5;
     return { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius };
   }, 600);
-  // Reverse so the chain starts at the outside and spirals inward-out drama
+  // Reverse so the chain starts at the outside and spirals inward
+  pts.reverse();
   return {
     name: 'Spiral',
-    description: 'Outward spiral, great from overhead',
+    description: 'Starts outside, spirals inward — great from overhead',
     dominos: alongPath(pts),
   };
 }
@@ -98,6 +102,27 @@ function zigzag(): SampleLayout {
   };
 }
 
+function cross(): SampleLayout {
+  const horizontal = alongPath([
+    { x: -0.55, z: 0 },
+    { x: 0.55, z: 0 },
+  ]);
+  const vertical = alongPath([
+    { x: 0, z: -0.55 },
+    { x: 0, z: 0.55 },
+  ]);
+  // Skip vertical pieces that sit on top of the horizontal line
+  const minDist = DOMINO.spacing * 0.75;
+  const filtered = vertical.filter((v) =>
+    horizontal.every((h) => Math.hypot(h.x - v.x, h.z - v.z) >= minDist),
+  );
+  return {
+    name: 'Cross',
+    description: 'Two lines meet — the cascade splits both ways',
+    dominos: [...horizontal, ...filtered],
+  };
+}
+
 function chaikin(points: Pt[]): Pt[] {
   if (points.length < 3) return points;
   const out: Pt[] = [points[0]];
@@ -113,9 +138,21 @@ function chaikin(points: Pt[]): Pt[] {
   return out;
 }
 
+function crazy2(): SampleLayout {
+  return {
+    name: 'Crazy 2',
+    description: 'Dense freeform cascade — 772 pieces',
+    dominos: crazy2Data.dominos,
+    triggerIndex: crazy2Data.triggerIndex,
+    pushSign: crazy2Data.pushSign === -1 ? -1 : 1,
+  };
+}
+
 export const SAMPLE_LAYOUTS: SampleLayout[] = [
   straightLine(),
   sCurve(),
   spiral(),
   zigzag(),
+  cross(),
+  crazy2(),
 ];

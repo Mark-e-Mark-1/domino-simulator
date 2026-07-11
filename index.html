@@ -19,6 +19,7 @@
           <button class="tool-btn" data-tool="line" title="Line tool (2)">Line</button>
           <button class="tool-btn" data-tool="curve" title="Curve tool (3)">Curve</button>
           <button class="tool-btn" data-tool="delete" title="Delete domino (4)">Delete</button>
+          <button class="tool-btn" data-tool="trigger" title="Set start domino / flip direction (5)">Start</button>
         </div>
         <div id="curve-actions" class="hidden">
           <button id="btn-curve-finish">Finish Curve (Enter)</button>
@@ -37,14 +38,22 @@
             <button id="btn-redo" title="Ctrl+Y">↷ Redo</button>
           </div>
           <button id="btn-clear">Clear All</button>
+          <button id="btn-fullscreen" title="Full screen (F)">⛶ Full Screen</button>
         </div>
         <div id="info">
           <p>Dominoes: <span id="domino-count">0</span></p>
-          <p class="hint">Scroll to zoom · Drag to orbit · Right-click to pan</p>
+          <p class="hint">Scroll to zoom · Drag to orbit · Right-click to pan · F full screen</p>
           <p class="hint setup-hint">Curve: click waypoints, Enter to build</p>
-          <p class="hint play-only">1–6 cameras · C auto · S slow-mo · M orbit</p>
+          <p class="hint setup-hint">Start: click a domino to begin · click again to flip direction</p>
+          <p class="hint play-only">Tour: 1→2→3 · T tour · C auto · M free · 1–6 shots</p>
         </div>
       </div>
+
+      <div id="fall-counter" class="play-only" aria-live="polite">
+        <span id="fallen-count">0</span><span class="fall-sep">/</span><span id="fallen-total">0</span>
+        <span class="fall-label">fallen</span>
+      </div>
+      <p id="hud-hint" class="play-only">Move mouse for controls · R to reset</p>
 
       <div id="library">
         <header>
@@ -56,6 +65,11 @@
             <input id="layout-name" type="text" placeholder="Layout name…" maxlength="40" />
             <button id="btn-save">Save</button>
           </div>
+          <div class="save-row file-row">
+            <button id="btn-export" title="Download layout as JSON">Export</button>
+            <button id="btn-import" title="Load layout from JSON">Import</button>
+            <input id="import-file" type="file" accept="application/json,.json" hidden />
+          </div>
           <h3>Samples</h3>
           <ul id="sample-list"></ul>
           <h3>My Layouts</h3>
@@ -63,6 +77,7 @@
           <p id="no-saved" class="hint">Nothing saved yet.</p>
         </div>
       </div>
+      <button id="btn-fullscreen-hud" class="fullscreen-hud play-only" type="button" title="Full screen (F)">⛶</button>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

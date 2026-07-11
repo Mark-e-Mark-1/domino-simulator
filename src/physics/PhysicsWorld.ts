@@ -70,7 +70,8 @@ export class PhysicsWorld {
       )
         .setDensity(DOMINO_DENSITY)
         .setFriction(0.5)
-        .setRestitution(0.1),
+        .setRestitution(0.1)
+        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       body,
     );
 

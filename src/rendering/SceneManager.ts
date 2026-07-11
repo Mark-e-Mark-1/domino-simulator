@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DOMINO } from '../types/layout';
 
 const TABLE_SIZE = 4;
+const INITIAL_CAPACITY = 512;
 
 /** Domino-run palette; colors shift gradually along placement order. */
 const PALETTE = [
@@ -23,13 +25,33 @@ export class SceneManager {
   readonly renderer: THREE.WebGLRenderer;
   readonly controls: OrbitControls;
   readonly raycaster = new THREE.Raycaster();
-  readonly dominoMeshes = new Map<number, THREE.Mesh>();
-  private readonly dominoGeometry: RoundedBoxGeometry;
+
+  private readonly dominoGeometry: THREE.BufferGeometry;
+  private readonly dominoMaterial: THREE.MeshPhysicalMaterial;
+  private mesh: THREE.InstancedMesh;
+  private capacity = INITIAL_CAPACITY;
+  private instanceCount = 0;
+  private readonly idToIndex = new Map<number, number>();
+  private readonly indexToId: number[] = [];
   private dominoIndex = 0;
 
+  private readonly dummy = new THREE.Object3D();
+  private readonly tempMatrix = new THREE.Matrix4();
+  private readonly tempColor = new THREE.Color();
+  private readonly tempQuat = new THREE.Quaternion();
+  private matricesDirty = false;
+  private colorsDirty = false;
+
+  private readonly triggerMarker: THREE.Group;
+  private readonly markers: THREE.Mesh[] = [];
+  private ghostMesh: THREE.InstancedMesh;
+  private readonly ghostDummy = new THREE.Object3D();
+  private readonly pathLine: THREE.Line;
+  private ghostCapacity = 256;
+
   constructor(canvas: HTMLCanvasElement) {
-    this.scene.background = new THREE.Color(0x12121a);
-    this.scene.fog = new THREE.Fog(0x12121a, 8, 22);
+    this.scene.background = new THREE.Color(0x0a0a10);
+    this.scene.fog = new THREE.Fog(0x0a0a10, 6, 18);
 
     this.camera = new THREE.PerspectiveCamera(
       45,
@@ -37,7 +59,7 @@ export class SceneManager {
       0.01,
       100,
     );
-    this.camera.position.set(1.2, 0.9, 1.4);
+    this.camera.position.set(0.75, 0.46, 0.7);
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -45,33 +67,104 @@ export class SceneManager {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.05;
 
-    // Image-based lighting so glossy plastic picks up realistic reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.5;
+    this.scene.environmentIntensity = 0.28;
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.06;
+    this.controls.dampingFactor = 0.035;
     this.controls.target.set(0.3, 0.02, 0);
     this.controls.maxPolarAngle = Math.PI / 2.05;
     this.controls.minDistance = 0.35;
     this.controls.maxDistance = 12;
+    this.controls.zoomSpeed = 0.22;
+    this.controls.rotateSpeed = 0.55;
+    this.controls.panSpeed = 0.5;
 
-    this.dominoGeometry = new RoundedBoxGeometry(
-      DOMINO.thickness,
-      DOMINO.height,
-      DOMINO.width,
-      3,
-      0.0012,
+    this.dominoGeometry = createDominoGeometry();
+    this.dominoMaterial = new THREE.MeshPhysicalMaterial({
+      roughness: 0.22,
+      metalness: 0,
+      clearcoat: 0.8,
+      clearcoatRoughness: 0.18,
+      vertexColors: true,
+    });
+
+    this.mesh = this.createInstancedMesh(this.capacity);
+    this.scene.add(this.mesh);
+
+    const ghostMat = new THREE.MeshPhysicalMaterial({
+      color: 0xedb363,
+      roughness: 0.35,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    });
+    this.ghostMesh = new THREE.InstancedMesh(this.dominoGeometry, ghostMat, this.ghostCapacity);
+    this.ghostMesh.castShadow = false;
+    this.ghostMesh.receiveShadow = false;
+    this.ghostMesh.frustumCulled = false;
+    this.ghostMesh.count = 0;
+    this.ghostMesh.visible = false;
+    this.scene.add(this.ghostMesh);
+
+    this.pathLine = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({
+        color: 0xedb363,
+        transparent: true,
+        opacity: 0.7,
+        depthWrite: false,
+      }),
     );
+    this.pathLine.frustumCulled = false;
+    this.pathLine.visible = false;
+    this.scene.add(this.pathLine);
+
+    this.triggerMarker = createTriggerMarker();
+    this.triggerMarker.visible = false;
+    this.scene.add(this.triggerMarker);
 
     this.createTable();
     this.setupLighting();
 
     window.addEventListener('resize', () => this.onResize());
+  }
+
+  private createInstancedMesh(capacity: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(this.dominoGeometry, this.dominoMaterial, capacity);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.count = 0;
+    return mesh;
+  }
+
+  private ensureCapacity(needed: number): void {
+    if (needed <= this.capacity) return;
+    const newCap = Math.max(needed, this.capacity * 2);
+    const next = this.createInstancedMesh(newCap);
+    for (let i = 0; i < this.instanceCount; i++) {
+      this.mesh.getMatrixAt(i, this.tempMatrix);
+      next.setMatrixAt(i, this.tempMatrix);
+      if (this.mesh.instanceColor) {
+        this.mesh.getColorAt(i, this.tempColor);
+        next.setColorAt(i, this.tempColor);
+      }
+    }
+    next.count = this.instanceCount;
+    this.scene.remove(this.mesh);
+    this.mesh.dispose();
+    this.mesh = next;
+    this.scene.add(this.mesh);
+    this.capacity = newCap;
+    this.matricesDirty = true;
+    this.colorsDirty = true;
   }
 
   private createTable(): void {
@@ -84,17 +177,16 @@ export class SceneManager {
     const geo = new THREE.BoxGeometry(TABLE_SIZE, 0.08, TABLE_SIZE);
     const mat = new THREE.MeshPhysicalMaterial({
       map: woodTexture,
-      roughness: 0.4,
+      roughness: 0.55,
       metalness: 0,
-      clearcoat: 0.5,
-      clearcoatRoughness: 0.35,
+      clearcoat: 0.25,
+      clearcoatRoughness: 0.55,
     });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.y = -0.04;
-    mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    const table = new THREE.Mesh(geo, mat);
+    table.position.y = -0.04;
+    table.receiveShadow = true;
+    this.scene.add(table);
 
-    // Dark floor far below the table so the void doesn't glow
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(40, 40),
       new THREE.MeshStandardMaterial({ color: 0x0a0a0f, roughness: 1 }),
@@ -106,35 +198,56 @@ export class SceneManager {
   }
 
   private setupLighting(): void {
-    const ambient = new THREE.AmbientLight(0x404060, 0.55);
+    // Very low ambient so cast shadows stay deep
+    const ambient = new THREE.AmbientLight(0x14141e, 0.12);
     this.scene.add(ambient);
 
-    const key = new THREE.DirectionalLight(0xfff5eb, 1.4);
-    key.position.set(2.5, 4, 2);
+    // Warm key — angled for long dramatic shadows across the table
+    const key = new THREE.DirectionalLight(0xffe2c4, 2.55);
+    key.position.set(4.2, 4.8, 2.4);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(4096, 4096);
     key.shadow.camera.near = 0.5;
-    key.shadow.camera.far = 15;
-    key.shadow.camera.left = -3;
-    key.shadow.camera.right = 3;
-    key.shadow.camera.top = 3;
-    key.shadow.camera.bottom = -3;
-    key.shadow.bias = -0.0002;
+    key.shadow.camera.far = 18;
+    key.shadow.camera.left = -4;
+    key.shadow.camera.right = 4;
+    key.shadow.camera.top = 4;
+    key.shadow.camera.bottom = -4;
+    key.shadow.bias = -0.0003;
+    key.shadow.normalBias = 0.018;
+    key.shadow.radius = 2.5;
     this.scene.add(key);
 
-    const fill = new THREE.DirectionalLight(0x8899cc, 0.35);
-    fill.position.set(-2, 2, -1);
+    // Cool fill — minimal, so the dark side stays in shadow
+    const fill = new THREE.DirectionalLight(0x5a6a90, 0.16);
+    fill.position.set(-3.5, 1.8, -1.5);
     this.scene.add(fill);
 
-    const rim = new THREE.DirectionalLight(0xffeedd, 0.25);
-    rim.position.set(0, 1, -3);
+    // Hot rim from behind — edge highlights without filling shadows
+    const rim = new THREE.DirectionalLight(0xffd4a8, 0.95);
+    rim.position.set(-0.5, 2.2, -4.5);
     this.scene.add(rim);
+
+    // Soft pool with its own contact shadows on the table
+    const pool = new THREE.SpotLight(0xfff0dd, 22, 9, Math.PI / 4.5, 0.6, 1.35);
+    pool.position.set(0.5, 3.4, 0.35);
+    pool.target.position.set(0.15, 0, 0);
+    pool.castShadow = true;
+    pool.shadow.mapSize.set(2048, 2048);
+    pool.shadow.camera.near = 0.5;
+    pool.shadow.camera.far = 10;
+    pool.shadow.bias = -0.0002;
+    pool.shadow.normalBias = 0.02;
+    pool.shadow.radius = 3;
+    this.scene.add(pool);
+    this.scene.add(pool.target);
+
+    // Slightly reduce IBL so baked shadows from the key read more strongly
+    this.scene.environmentIntensity = 0.18;
   }
 
-  addDominoMesh(id: number, x: number, y: number, z: number, rotY: number): THREE.Mesh {
-    // Glossy plastic with colors that shift through the palette in sections,
-    // like a real domino-run build
-    if (this.dominoMeshes.size === 0) this.dominoIndex = 0;
+  private nextColor(): THREE.Color {
+    if (this.instanceCount === 0) this.dominoIndex = 0;
     const section = Math.floor(this.dominoIndex / COLORS_PER_SECTION);
     const base = new THREE.Color(PALETTE[section % PALETTE.length]);
     const hsl = { h: 0, s: 0, l: 0 };
@@ -145,32 +258,48 @@ export class SceneManager {
       hsl.l + (Math.random() - 0.5) * 0.04,
     );
     this.dominoIndex++;
+    return base;
+  }
 
-    const material = new THREE.MeshPhysicalMaterial({
-      color: base,
-      roughness: 0.22,
-      metalness: 0,
-      clearcoat: 0.8,
-      clearcoatRoughness: 0.18,
-    });
+  addDominoMesh(id: number, x: number, y: number, z: number, rotY: number): void {
+    this.ensureCapacity(this.instanceCount + 1);
+    const index = this.instanceCount++;
+    this.idToIndex.set(id, index);
+    this.indexToId[index] = id;
 
-    const mesh = new THREE.Mesh(this.dominoGeometry, material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.position.set(x, y, z);
-    mesh.rotation.y = rotY;
-    mesh.userData.dominoId = id;
-    this.scene.add(mesh);
-    this.dominoMeshes.set(id, mesh);
-    return mesh;
+    this.dummy.position.set(x, y, z);
+    this.dummy.rotation.set(0, rotY, 0);
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.updateMatrix();
+    this.mesh.setMatrixAt(index, this.dummy.matrix);
+    this.mesh.setColorAt(index, this.nextColor());
+    this.mesh.count = this.instanceCount;
+    this.matricesDirty = true;
+    this.colorsDirty = true;
   }
 
   removeDominoMesh(id: number): void {
-    const mesh = this.dominoMeshes.get(id);
-    if (!mesh) return;
-    this.scene.remove(mesh);
-    (mesh.material as THREE.Material).dispose();
-    this.dominoMeshes.delete(id);
+    const index = this.idToIndex.get(id);
+    if (index === undefined) return;
+
+    const last = this.instanceCount - 1;
+    if (index !== last) {
+      const lastId = this.indexToId[last];
+      this.mesh.getMatrixAt(last, this.tempMatrix);
+      this.mesh.setMatrixAt(index, this.tempMatrix);
+      if (this.mesh.instanceColor) {
+        this.mesh.getColorAt(last, this.tempColor);
+        this.mesh.setColorAt(index, this.tempColor);
+      }
+      this.idToIndex.set(lastId, index);
+      this.indexToId[index] = lastId;
+    }
+
+    this.idToIndex.delete(id);
+    this.instanceCount--;
+    this.mesh.count = this.instanceCount;
+    this.matricesDirty = true;
+    this.colorsDirty = true;
   }
 
   syncMeshFromBody(
@@ -178,10 +307,42 @@ export class SceneManager {
     position: { x: number; y: number; z: number },
     rotation: { x: number; y: number; z: number; w: number },
   ): void {
-    const mesh = this.dominoMeshes.get(id);
-    if (!mesh) return;
-    mesh.position.set(position.x, position.y, position.z);
-    mesh.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    const index = this.idToIndex.get(id);
+    if (index === undefined) return;
+    this.dummy.position.set(position.x, position.y, position.z);
+    this.tempQuat.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    this.dummy.quaternion.copy(this.tempQuat);
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.updateMatrix();
+    this.mesh.setMatrixAt(index, this.dummy.matrix);
+    this.matricesDirty = true;
+  }
+
+  resetDominoPose(id: number, x: number, y: number, z: number, rotY: number): void {
+    const index = this.idToIndex.get(id);
+    if (index === undefined) return;
+    this.dummy.position.set(x, y, z);
+    this.dummy.rotation.set(0, rotY, 0);
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.updateMatrix();
+    this.mesh.setMatrixAt(index, this.dummy.matrix);
+    this.matricesDirty = true;
+  }
+
+  /** Highlight the trigger domino and show push direction. */
+  setTriggerMarker(
+    visible: boolean,
+    x = 0,
+    y = 0,
+    z = 0,
+    dirX = 1,
+    dirZ = 0,
+  ): void {
+    this.triggerMarker.visible = visible;
+    if (!visible) return;
+    this.triggerMarker.position.set(x, y, z);
+    const angle = Math.atan2(-dirZ, dirX);
+    this.triggerMarker.rotation.y = angle;
   }
 
   raycastTable(clientX: number, clientY: number): THREE.Vector3 | null {
@@ -207,13 +368,12 @@ export class SceneManager {
       -(clientY / window.innerHeight) * 2 + 1,
     );
     this.raycaster.setFromCamera(ndc, this.camera);
-    const meshes = [...this.dominoMeshes.values()];
-    const hits = this.raycaster.intersectObjects(meshes, false);
+    const hits = this.raycaster.intersectObject(this.mesh, false);
     if (hits.length === 0) return null;
-    return hits[0].object.userData.dominoId as number;
+    const instanceId = hits[0].instanceId;
+    if (instanceId === undefined) return null;
+    return this.indexToId[instanceId] ?? null;
   }
-
-  private markers: THREE.Mesh[] = [];
 
   addMarker(x: number, z: number): void {
     const marker = new THREE.Mesh(
@@ -231,34 +391,219 @@ export class SceneManager {
       m.geometry.dispose();
       (m.material as THREE.Material).dispose();
     }
-    this.markers = [];
+    this.markers.length = 0;
+  }
+
+  /**
+   * Ghost dominos + optional path polyline while drawing a line or curve.
+   * Pass empty arrays to clear.
+   */
+  setDrawPreview(
+    poses: Array<{ x: number; z: number; rotY: number }>,
+    path: Array<{ x: number; z: number }> = [],
+  ): void {
+    if (poses.length === 0 && path.length < 2) {
+      this.clearDrawPreview();
+      return;
+    }
+
+    this.ensureGhostCapacity(Math.max(poses.length, 1));
+
+    const y = DOMINO.height / 2;
+    for (let i = 0; i < poses.length; i++) {
+      const p = poses[i];
+      this.ghostDummy.position.set(p.x, y, p.z);
+      this.ghostDummy.rotation.set(0, p.rotY, 0);
+      this.ghostDummy.scale.set(1, 1, 1);
+      this.ghostDummy.updateMatrix();
+      this.ghostMesh.setMatrixAt(i, this.ghostDummy.matrix);
+    }
+    this.ghostMesh.count = poses.length;
+    this.ghostMesh.instanceMatrix.needsUpdate = true;
+    this.ghostMesh.visible = poses.length > 0;
+
+    const linePts = path.length >= 2 ? path : poses;
+    if (linePts.length >= 2) {
+      const points = linePts.map((p) => new THREE.Vector3(p.x, 0.003, p.z));
+      this.pathLine.geometry.dispose();
+      this.pathLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
+      this.pathLine.visible = true;
+    } else {
+      this.pathLine.visible = false;
+    }
+  }
+
+  clearDrawPreview(): void {
+    this.ghostMesh.count = 0;
+    this.ghostMesh.visible = false;
+    this.pathLine.visible = false;
+  }
+
+  private ensureGhostCapacity(needed: number): void {
+    if (needed <= this.ghostCapacity) return;
+    const mat = this.ghostMesh.material as THREE.Material;
+    this.ghostCapacity = Math.max(needed, this.ghostCapacity * 2);
+    this.scene.remove(this.ghostMesh);
+    this.ghostMesh.dispose();
+    this.ghostMesh = new THREE.InstancedMesh(
+      this.dominoGeometry,
+      mat,
+      this.ghostCapacity,
+    );
+    this.ghostMesh.castShadow = false;
+    this.ghostMesh.receiveShadow = false;
+    this.ghostMesh.frustumCulled = false;
+    this.ghostMesh.count = 0;
+    this.scene.add(this.ghostMesh);
   }
 
   render(): void {
-    // OrbitControls.update() repositions the camera from its internal state,
-    // so it must not run while the cinematic director owns the camera.
+    if (this.matricesDirty) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.matricesDirty = false;
+    }
+    if (this.colorsDirty && this.mesh.instanceColor) {
+      this.mesh.instanceColor.needsUpdate = true;
+      this.colorsDirty = false;
+    }
     if (this.controls.enabled) this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
 
   setControlsEnabled(enabled: boolean): void {
     this.controls.enabled = enabled;
-    if (enabled) {
-      // Re-sync internal state to wherever the camera currently is
-      this.controls.update();
-    }
+    if (enabled) this.controls.update();
   }
 
-  private onResize(): void {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+  resize(): void {
+    const parent = this.renderer.domElement.parentElement;
+    const w = parent?.clientWidth ?? window.innerWidth;
+    const h = parent?.clientHeight ?? window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }
+
+  private onResize(): void {
+    this.resize();
+  }
 }
 
-/** Procedural wood-grain texture drawn on a canvas. */
+/**
+ * Rounded box with raised dark pips and a center divider on both large faces.
+ * Vertex colors darken the pips so they read against instance body colors.
+ */
+function createDominoGeometry(): THREE.BufferGeometry {
+  const box = new RoundedBoxGeometry(
+    DOMINO.thickness,
+    DOMINO.height,
+    DOMINO.width,
+    3,
+    0.0012,
+  );
+  paintVertices(box, 1, 1, 1);
+
+  const parts: THREE.BufferGeometry[] = [box];
+  const faceZ = DOMINO.width / 2;
+  const pipR = 0.00235;
+  const pipH = 0.00115;
+  const inset = -0.00015; // sit slightly proud of the face
+
+  // Classic layouts: 3 on top half, 5 on bottom (same on both faces)
+  const topPips: Array<[number, number]> = [
+    [-0.0055, 0.015],
+    [0.0055, 0.015],
+    [0, 0.008],
+  ];
+  const bottomPips: Array<[number, number]> = [
+    [-0.0055, -0.015],
+    [0.0055, -0.015],
+    [-0.0055, -0.008],
+    [0.0055, -0.008],
+    [0, -0.0115],
+  ];
+
+  for (const sign of [-1, 1] as const) {
+    const z = sign * (faceZ - inset);
+
+    // Raised divider ridge across the face
+    const groove = new THREE.BoxGeometry(DOMINO.thickness * 0.82, 0.0011, pipH * 0.75);
+    groove.translate(0, 0, z);
+    paintVertices(groove, 0.08, 0.07, 0.06);
+    parts.push(groove);
+
+    for (const [x, y] of [...topPips, ...bottomPips]) {
+      // Slightly tapered cylinders read as molded pips under light
+      const pip = new THREE.CylinderGeometry(pipR, pipR * 0.88, pipH, 14);
+      pip.rotateX(Math.PI / 2);
+      pip.translate(x, y, z);
+      paintVertices(pip, 0.05, 0.045, 0.04);
+      parts.push(pip);
+
+      // Tiny highlight cap so pips catch the key light
+      const cap = new THREE.CylinderGeometry(pipR * 0.55, pipR * 0.55, pipH * 0.35, 10);
+      cap.rotateX(Math.PI / 2);
+      cap.translate(x, y, z + sign * pipH * 0.35);
+      paintVertices(cap, 0.12, 0.11, 0.1);
+      parts.push(cap);
+    }
+  }
+
+  const merged = mergeGeometries(parts, false);
+  if (!merged) return box;
+  for (const part of parts) part.dispose();
+  return merged;
+}
+
+function paintVertices(geo: THREE.BufferGeometry, r: number, g: number, b: number): void {
+  const count = geo.getAttribute('position').count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+/** Arrow + ring showing which domino will be pushed. */
+function createTriggerMarker(): THREE.Group {
+  const group = new THREE.Group();
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.016, 0.02, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0x68d391,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = -DOMINO.height / 2 + 0.001;
+  group.add(ring);
+
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0012, 0.0012, 0.028, 8),
+    new THREE.MeshBasicMaterial({ color: 0x9ae6b4 }),
+  );
+  shaft.rotation.z = -Math.PI / 2;
+  shaft.position.set(0.022, 0.01, 0);
+  group.add(shaft);
+
+  const head = new THREE.Mesh(
+    new THREE.ConeGeometry(0.004, 0.01, 10),
+    new THREE.MeshBasicMaterial({ color: 0x9ae6b4 }),
+  );
+  head.rotation.z = -Math.PI / 2;
+  head.position.set(0.04, 0.01, 0);
+  group.add(head);
+
+  return group;
+}
+
+/** Procedural dark wood-grain texture drawn on a canvas. */
 function makeWoodTexture(): THREE.CanvasTexture {
   const size = 1024;
   const canvas = document.createElement('canvas');
@@ -266,53 +611,69 @@ function makeWoodTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#6b4a32';
+  // Deep walnut base
+  ctx.fillStyle = '#2a1a12';
   ctx.fillRect(0, 0, size, size);
 
-  // Plank stripes
   const planks = 8;
   const plankW = size / planks;
   for (let p = 0; p < planks; p++) {
-    const shade = 0.9 + Math.random() * 0.2;
-    ctx.fillStyle = `rgb(${Math.floor(107 * shade)}, ${Math.floor(74 * shade)}, ${Math.floor(50 * shade)})`;
+    const shade = 0.85 + Math.random() * 0.25;
+    const r = Math.floor(42 * shade);
+    const g = Math.floor(26 * shade);
+    const b = Math.floor(16 * shade);
+    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
     ctx.fillRect(p * plankW, 0, plankW, size);
 
-    // Grain lines within each plank
-    for (let i = 0; i < 26; i++) {
+    // Dense dark grain lines
+    for (let i = 0; i < 34; i++) {
       const gx = p * plankW + Math.random() * plankW;
-      const alpha = 0.05 + Math.random() * 0.1;
-      const width = 1 + Math.random() * 2.5;
-      ctx.strokeStyle = `rgba(40, 24, 12, ${alpha})`;
+      const alpha = 0.12 + Math.random() * 0.22;
+      const width = 1 + Math.random() * 3;
+      ctx.strokeStyle = `rgba(8, 4, 2, ${alpha})`;
       ctx.lineWidth = width;
       ctx.beginPath();
       ctx.moveTo(gx, 0);
-      // Wavy vertical grain
       for (let y = 0; y <= size; y += 32) {
-        ctx.lineTo(gx + Math.sin(y * 0.02 + i) * 6 + (Math.random() - 0.5) * 4, y);
+        ctx.lineTo(gx + Math.sin(y * 0.018 + i) * 7 + (Math.random() - 0.5) * 5, y);
       }
       ctx.stroke();
     }
 
-    // Plank seam
-    ctx.strokeStyle = 'rgba(20, 12, 6, 0.55)';
-    ctx.lineWidth = 2.5;
+    // Occasional lighter mid-tone streaks
+    for (let i = 0; i < 6; i++) {
+      const gx = p * plankW + Math.random() * plankW;
+      ctx.strokeStyle = `rgba(90, 58, 36, ${0.04 + Math.random() * 0.06})`;
+      ctx.lineWidth = 1 + Math.random() * 2;
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      for (let y = 0; y <= size; y += 40) {
+        ctx.lineTo(gx + Math.sin(y * 0.015 + i * 2) * 4, y);
+      }
+      ctx.stroke();
+    }
+
+    // Deep plank seams
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(p * plankW, 0);
     ctx.lineTo(p * plankW, size);
     ctx.stroke();
   }
 
-  // Soft vignette for warmth
+  // Soft edge vignette — darker toward the rim
   const grad = ctx.createRadialGradient(
     size / 2,
     size / 2,
-    size * 0.2,
+    size * 0.15,
     size / 2,
     size / 2,
-    size * 0.75,
+    size * 0.78,
   );
-  grad.addColorStop(0, 'rgba(255, 220, 180, 0.06)');
-  grad.addColorStop(1, 'rgba(0, 0, 0, 0.12)');
+  grad.addColorStop(0, 'rgba(255, 200, 150, 0.03)');
+  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
