@@ -31,6 +31,14 @@ export class WaveTracker {
   private lastFallTime = 0;
   private elapsed = 0;
 
+  get fallenCount(): number {
+    return this.fallen.size;
+  }
+
+  hasFallen(id: number): boolean {
+    return this.fallen.has(id);
+  }
+
   reset(startX: number, startZ: number, dirX = 1, dirZ = 0): void {
     this.fallen.clear();
     const len = Math.hypot(dirX, dirZ) || 1;

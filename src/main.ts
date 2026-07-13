@@ -20,6 +20,7 @@ import { SAMPLE_LAYOUTS } from './layouts/samples';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { SceneManager } from './rendering/SceneManager';
 import type { AppMode, LayoutSnapshot, Tool } from './types/layout';
+import { DOMINO } from './types/layout';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const appRoot = document.getElementById('app')!;
@@ -53,6 +54,9 @@ const shotLabel = document.getElementById('shot-label')!;
 const fallCounter = document.getElementById('fall-counter')!;
 const fallenCountEl = document.getElementById('fallen-count')!;
 const fallenTotalEl = document.getElementById('fallen-total')!;
+const playCountdown = document.getElementById('play-countdown')!;
+const playCountdownValue = document.getElementById('play-countdown-value')!;
+const playCountdownSub = document.getElementById('play-countdown-sub')!;
 
 const scene = new SceneManager(canvas);
 const physics = new PhysicsWorld();
@@ -74,6 +78,14 @@ let savedCameraPos: { x: number; y: number; z: number } | null = null;
 let savedCameraTarget: { x: number; y: number; z: number } | null = null;
 let hudHideTimer: number | null = null;
 let hudPinned = false;
+/** Chain-end dominos that already got a finale blast this run. */
+const finaleFired = new Set<number>();
+let rowEndIds = new Set<number>();
+/** Chain adjacency snapshot for the current play session. */
+let chainNeighbors = new Map<number, number[]>();
+/** Cancels an in-flight play countdown / prep when Reset is hit. */
+let playGeneration = 0;
+let playStarting = false;
 const HUD_IDLE_MS = 2400;
 
 type UndoSnapshot = LayoutSnapshot;
@@ -122,8 +134,8 @@ function setMode(next: AppMode): void {
   toolButtons.forEach((btn) => {
     btn.disabled = mode === 'play';
   });
-  btnPlay.disabled = mode === 'play' || dominos.count === 0;
-  btnReset.disabled = mode === 'setup';
+  btnPlay.disabled = mode === 'play' || playStarting || dominos.count === 0;
+  btnReset.disabled = mode === 'setup' && !playStarting;
   btnClear.disabled = mode === 'play';
   if (mode === 'play') {
     cancelCurve();
@@ -167,9 +179,10 @@ function revealHud(autoHide: boolean): void {
 
 function updateUI(): void {
   dominoCountEl.textContent = String(dominos.count);
-  btnPlay.disabled = mode === 'play' || dominos.count === 0;
-  btnUndo.disabled = undoStack.length === 0 || mode === 'play';
-  btnRedo.disabled = redoStack.length === 0 || mode === 'play';
+  btnPlay.disabled = mode === 'play' || playStarting || dominos.count === 0;
+  btnUndo.disabled = undoStack.length === 0 || mode === 'play' || playStarting;
+  btnRedo.disabled = redoStack.length === 0 || mode === 'play' || playStarting;
+  btnReset.disabled = mode === 'setup' && !playStarting;
 }
 
 function updateFallCounter(fallen: number, total: number): void {
@@ -198,20 +211,63 @@ function cancelCurve(): void {
 
 /* ---- Play / reset ---- */
 
-function play(): void {
-  if (dominos.count === 0) return;
-  trigger = dominos.beginSimulation();
-  if (trigger === null) return;
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+}
+
+function showPlayCountdown(value: string, sub: string, isGo = false): void {
+  playCountdownValue.textContent = value;
+  playCountdownSub.textContent = sub;
+  playCountdown.classList.toggle('go', isGo);
+  playCountdown.classList.remove('hidden');
+  playCountdownValue.style.animation = 'none';
+  void playCountdownValue.offsetWidth;
+  playCountdownValue.style.animation = '';
+}
+
+function hidePlayCountdown(): void {
+  playCountdown.classList.add('hidden');
+  playCountdown.classList.remove('go');
+}
+
+async function play(): Promise<void> {
+  if (dominos.count === 0 || playStarting || mode === 'play') return;
+
+  const gen = ++playGeneration;
+  playStarting = true;
+  updateUI();
 
   setMode('play');
   updateFallCounter(0, dominos.count);
+  showPlayCountdown('…', 'Preparing cascade');
+  await nextPaint();
+  if (gen !== playGeneration) return;
+
+  trigger = dominos.beginSimulation();
+  if (trigger === null) {
+    playStarting = false;
+    hidePlayCountdown();
+    setMode('setup');
+    updateUI();
+    return;
+  }
+
+  finaleFired.clear();
+  const graph = dominos.getChainGraph();
+  rowEndIds = new Set(graph.endpoints);
+  chainNeighbors = graph.neighbors;
 
   for (let i = 0; i < 10; i++) {
     physics.step(1 / 120);
     dominos.syncVisuals();
   }
 
-  // Save the setup camera so reset returns the user exactly where they were
   savedCameraPos = { ...scene.camera.position };
   savedCameraTarget = { ...scene.controls.target };
 
@@ -229,13 +285,33 @@ function play(): void {
   scene.setControlsEnabled(false);
   updatePlaybackUI();
 
+  if (gen !== playGeneration) return;
+
+  for (const n of [3, 2, 1] as const) {
+    showPlayCountdown(String(n), 'Get ready');
+    await sleep(650);
+    if (gen !== playGeneration) return;
+  }
+
+  showPlayCountdown('GO!', 'Cascade!', true);
   audio.playPush();
   physics.pushDomino(trigger.id, trigger.dirX, trigger.dirZ);
+  playStarting = false;
+  updateUI();
+
+  await sleep(420);
+  if (gen === playGeneration) hidePlayCountdown();
 }
 
 function reset(): void {
+  playGeneration++;
+  playStarting = false;
+  hidePlayCountdown();
   dominos.endSimulation();
   trigger = null;
+  finaleFired.clear();
+  rowEndIds.clear();
+  chainNeighbors.clear();
   if (savedCameraPos && savedCameraTarget) {
     scene.camera.position.set(savedCameraPos.x, savedCameraPos.y, savedCameraPos.z);
     scene.controls.target.set(
@@ -245,6 +321,7 @@ function reset(): void {
     );
   }
   scene.setControlsEnabled(true);
+  scene.clearImpacts();
   setMode('setup');
   updateUI();
 }
@@ -657,8 +734,26 @@ function tick(now: number): void {
       if (director.shot !== prevShot) updatePlaybackUI();
     }
 
-    // Prefer real collision impacts; tip taps are a quieter fallback
+    // Collision contacts + tip falls both spark (cascade reads as a continuous stream)
     const collisions = physics.drainCollisions();
+    for (const hit of collisions) {
+      scene.burstImpact(hit.x, hit.y, hit.z, hit.strength);
+    }
+    for (const f of wave.newlyFallen) {
+      scene.burstImpact(f.x, DOMINO.height * 0.4, f.z, 0.4);
+    }
+
+    // Finale when cascade reaches the tip of any row (neighbors already down)
+    for (const f of wave.newlyFallen) {
+      if (!rowEndIds.has(f.id) || finaleFired.has(f.id)) continue;
+      const neighbors = chainNeighbors.get(f.id) ?? [];
+      const rowComplete = neighbors.every((nid) => waveTracker.hasFallen(nid));
+      if (!rowComplete) continue;
+      finaleFired.add(f.id);
+      scene.finaleImpact(f.x, DOMINO.height * 0.55, f.z);
+      audio.playExplosion(Math.max(-1, Math.min(1, f.x * 0.6)));
+    }
+
     if (collisions.length > 0) {
       collisions.forEach((hit, i) => {
         const pan = Math.max(-1, Math.min(1, hit.x * 0.6));
@@ -673,6 +768,9 @@ function tick(now: number): void {
         audio.playTap(strength, pan, i * jitter + Math.random() * 0.004);
       });
     }
+    scene.updateImpacts(simDt);
+  } else {
+    scene.updateImpacts(dt);
   }
 
   scene.render();

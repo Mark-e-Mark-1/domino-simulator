@@ -104,19 +104,28 @@ export class PhysicsWorld {
     );
   }
 
-  drainCollisions(): Array<{ x: number; z: number; strength: number }> {
-    const hits: Array<{ x: number; z: number; strength: number }> = [];
+  drainCollisions(): Array<{ x: number; y: number; z: number; strength: number }> {
+    const hits: Array<{ x: number; y: number; z: number; strength: number }> = [];
     if (!this.eventQueue || !this.world) return hits;
 
     this.eventQueue.drainCollisionEvents((h1, h2, started) => {
       if (!started) return;
       if (!this.dominoColliders.has(h1) || !this.dominoColliders.has(h2)) return;
       const c1 = this.world!.getCollider(h1);
-      if (!c1) return;
+      const c2 = this.world!.getCollider(h2);
+      if (!c1 || !c2) return;
       const b1 = c1.parent();
-      if (!b1) return;
-      const p = b1.translation();
-      hits.push({ x: p.x, z: p.z, strength: 0.35 + Math.random() * 0.35 });
+      const b2 = c2.parent();
+      if (!b1 || !b2) return;
+      const p1 = b1.translation();
+      const p2 = b2.translation();
+      // Midpoint between faces — typical strike height sits above the table
+      hits.push({
+        x: (p1.x + p2.x) * 0.5,
+        y: (p1.y + p2.y) * 0.5 + DOMINO.height * 0.15,
+        z: (p1.z + p2.z) * 0.5,
+        strength: 0.35 + Math.random() * 0.35,
+      });
     });
 
     return hits;

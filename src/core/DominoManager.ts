@@ -364,4 +364,49 @@ export class DominoManager {
     const minDist = DOMINO.spacing * 0.75;
     return this.dominos.some((d) => Math.hypot(d.x - x, d.z - z) < minDist);
   }
+
+  /**
+   * Build chain adjacency once. Endpoints have 0–1 neighbors (row tips).
+   */
+  getChainGraph(): {
+    neighbors: Map<number, number[]>;
+    endpoints: number[];
+  } {
+    const neighbors = this.buildChainNeighborMap();
+    const endpoints: number[] = [];
+    for (const d of this.dominos) {
+      if ((neighbors.get(d.id)?.length ?? 0) <= 1) endpoints.push(d.id);
+    }
+    return { neighbors, endpoints };
+  }
+
+  private buildChainNeighborMap(): Map<number, number[]> {
+    const map = new Map<number, number[]>();
+    for (const d of this.dominos) map.set(d.id, []);
+
+    const minDist = DOMINO.spacing * 0.55;
+    const maxDist = DOMINO.spacing * 1.45;
+
+    for (let i = 0; i < this.dominos.length; i++) {
+      const a = this.dominos[i];
+      for (let j = i + 1; j < this.dominos.length; j++) {
+        const b = this.dominos[j];
+        const dist = Math.hypot(a.x - b.x, a.z - b.z);
+        if (dist < minDist || dist > maxDist) continue;
+
+        // Prefer pairs that sit along either piece's chain axis
+        const aFwd = chainForward(a.rotY);
+        const bFwd = chainForward(b.rotY);
+        const dx = (b.x - a.x) / dist;
+        const dz = (b.z - a.z) / dist;
+        const alongA = Math.abs(dx * aFwd.x + dz * aFwd.z);
+        const alongB = Math.abs(dx * bFwd.x + dz * bFwd.z);
+        if (alongA < 0.55 && alongB < 0.55) continue;
+
+        map.get(a.id)!.push(b.id);
+        map.get(b.id)!.push(a.id);
+      }
+    }
+    return map;
+  }
 }

@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DOMINO } from '../types/layout';
+import { ImpactParticles } from './ImpactParticles';
 
 const TABLE_SIZE = 4;
 const INITIAL_CAPACITY = 512;
@@ -48,6 +49,7 @@ export class SceneManager {
   private readonly ghostDummy = new THREE.Object3D();
   private readonly pathLine: THREE.Line;
   private ghostCapacity = 256;
+  private readonly impactParticles = new ImpactParticles();
 
   constructor(canvas: HTMLCanvasElement) {
     this.scene.background = new THREE.Color(0x0a0a10);
@@ -128,6 +130,8 @@ export class SceneManager {
     this.triggerMarker = createTriggerMarker();
     this.triggerMarker.visible = false;
     this.scene.add(this.triggerMarker);
+
+    this.scene.add(this.impactParticles.points);
 
     this.createTable();
     this.setupLighting();
@@ -455,6 +459,22 @@ export class SceneManager {
     this.ghostMesh.frustumCulled = false;
     this.ghostMesh.count = 0;
     this.scene.add(this.ghostMesh);
+  }
+
+  burstImpact(x: number, y: number, z: number, strength = 0.5): void {
+    this.impactParticles.burst(x, y, z, strength);
+  }
+
+  finaleImpact(x: number, y: number, z: number): void {
+    this.impactParticles.finaleBurst(x, y, z);
+  }
+
+  updateImpacts(dt: number): void {
+    this.impactParticles.update(dt);
+  }
+
+  clearImpacts(): void {
+    this.impactParticles.clear();
   }
 
   render(): void {

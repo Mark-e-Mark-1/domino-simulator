@@ -76,4 +76,73 @@ export class AudioManager {
   playPush(): void {
     this.playTap(0.85, 0);
   }
+
+  /** Low boom + crackle when the last domino falls. */
+  playExplosion(panX = 0): void {
+    const ctx = this.ensureContext();
+    const t = ctx.currentTime;
+    const pan = Math.max(-1, Math.min(1, panX));
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(pan, t);
+    panner.connect(ctx.destination);
+
+    // Deep boom
+    const boom = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    const boomFilter = ctx.createBiquadFilter();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(90, t);
+    boom.frequency.exponentialRampToValueAtTime(28, t + 0.55);
+    boomFilter.type = 'lowpass';
+    boomFilter.frequency.setValueAtTime(180, t);
+    boomGain.gain.setValueAtTime(0.0001, t);
+    boomGain.gain.exponentialRampToValueAtTime(0.55, t + 0.01);
+    boomGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    boom.connect(boomFilter);
+    boomFilter.connect(boomGain);
+    boomGain.connect(panner);
+    boom.start(t);
+    boom.stop(t + 0.75);
+
+    // Mid thump body
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(140, t);
+    body.frequency.exponentialRampToValueAtTime(45, t + 0.28);
+    bodyGain.gain.setValueAtTime(0.0001, t);
+    bodyGain.gain.exponentialRampToValueAtTime(0.28, t + 0.008);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+    body.connect(bodyGain);
+    bodyGain.connect(panner);
+    body.start(t);
+    body.stop(t + 0.4);
+
+    // Noise blast / crackle
+    const dur = 0.55;
+    const bufferSize = Math.floor(ctx.sampleRate * dur);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.pow(1 - i / bufferSize, 1.6);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(900, t);
+    noiseFilter.frequency.exponentialRampToValueAtTime(220, t + 0.45);
+    noiseFilter.Q.setValueAtTime(0.7, t);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, t);
+    noiseGain.gain.exponentialRampToValueAtTime(0.42, t + 0.012);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(panner);
+    noise.start(t);
+    noise.stop(t + dur);
+  }
 }

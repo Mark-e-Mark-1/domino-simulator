@@ -519,3 +519,65 @@ body.play-mode #fall-counter {
 #fall-counter.complete #fallen-count {
   color: #f6ce8f;
 }
+
+/* ---- Play countdown ---- */
+
+#play-countdown {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(8, 8, 14, 0.45) 0%,
+    rgba(8, 8, 14, 0.15) 55%,
+    transparent 75%
+  );
+}
+
+#play-countdown.hidden {
+  display: none;
+}
+
+#play-countdown-value {
+  font-size: clamp(3.5rem, 12vw, 7rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: #f4f0e6;
+  text-shadow:
+    0 0 40px rgba(237, 179, 99, 0.45),
+    0 4px 24px rgba(0, 0, 0, 0.55);
+  animation: countdown-pop 0.45s ease-out;
+}
+
+#play-countdown-sub {
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #c4b8a0;
+}
+
+#play-countdown.go #play-countdown-value {
+  color: #9ae6b4;
+  text-shadow:
+    0 0 40px rgba(154, 230, 180, 0.5),
+    0 4px 24px rgba(0, 0, 0, 0.55);
+}
+
+@keyframes countdown-pop {
+  from {
+    opacity: 0.35;
+    transform: scale(1.35);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
