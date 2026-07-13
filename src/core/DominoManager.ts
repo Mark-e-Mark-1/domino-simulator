@@ -2,13 +2,14 @@ import {
   DOMINO,
   chainForward,
   rotYFromDirection,
+  type DominoEffect,
   type DominoRecord,
   type LayoutPose,
   type LayoutSnapshot,
 } from '../types/layout';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { SceneManager } from '../rendering/SceneManager';
-import { computeCurvePoses, computeLinePoses } from './placement';
+import { computeCurvePoses, computeCirclePoses, computeLinePoses, computeRectanglePoses } from './placement';
 
 const SNAP = 0.005;
 const CENTER_Y = DOMINO.height / 2;
@@ -67,6 +68,15 @@ export class DominoManager {
     return true;
   }
 
+  getPickRadius(): number {
+    return DOMINO.spacing * 0.9;
+  }
+
+  pickDomino(clientX: number, clientY: number): number | null {
+    const positions = this.dominos.map((d) => ({ id: d.id, x: d.x, z: d.z }));
+    return this.scene.pickDomino(clientX, clientY, positions, this.getPickRadius());
+  }
+
   snap(value: number): number {
     return Math.round(value / SNAP) * SNAP;
   }
@@ -90,6 +100,64 @@ export class DominoManager {
     if (this.triggerId === null) this.triggerId = record.id;
     this.syncTriggerMarker();
     return record;
+  }
+
+  /**
+   * Replace a laid-out piece with a special-effect domino (or clear the effect).
+   * Clicking the same effect again removes it.
+   */
+  setEffect(id: number, effect: DominoEffect | undefined): boolean {
+    const d = this.dominos.find((row) => row.id === id);
+    if (!d) return false;
+    if (effect !== undefined && d.effect === effect) {
+      return this.assignEffect(id, undefined);
+    }
+    return this.assignEffect(id, effect);
+  }
+
+  /** Domino ids whose centers lie inside an axis-aligned rectangle. */
+  getIdsInRect(x1: number, z1: number, x2: number, z2: number): number[] {
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    const minZ = Math.min(z1, z2);
+    const maxZ = Math.max(z1, z2);
+    return this.dominos
+      .filter((d) => d.x >= minX && d.x <= maxX && d.z >= minZ && d.z <= maxZ)
+      .map((d) => d.id);
+  }
+
+  /**
+   * Apply an effect to every domino in a rectangle.
+   * If every selected piece already has the effect, clears them instead.
+   */
+  setEffectsInRect(
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    effect: DominoEffect,
+  ): number {
+    const ids = this.getIdsInRect(x1, z1, x2, z2);
+    if (ids.length === 0) return 0;
+
+    const allHave = ids.every((id) => this.getById(id)?.effect === effect);
+    let changed = 0;
+    for (const id of ids) {
+      if (this.assignEffect(id, allHave ? undefined : effect)) changed++;
+    }
+    return changed;
+  }
+
+  private assignEffect(id: number, effect: DominoEffect | undefined): boolean {
+    const d = this.dominos.find((row) => row.id === id);
+    if (!d) return false;
+    if (effect === undefined) {
+      delete d.effect;
+    } else {
+      d.effect = effect;
+    }
+    this.scene.setDominoEffect(id, d.effect);
+    return true;
   }
 
   private snapToChainSlot(
@@ -141,6 +209,24 @@ export class DominoManager {
     return placed;
   }
 
+  addCircle(cx: number, cz: number, radius: number): number {
+    const minRadius = (8 * DOMINO.spacing) / (2 * Math.PI);
+    const r = Math.max(radius, minRadius);
+    let placed = 0;
+    for (const pose of computeCirclePoses(cx, cz, r)) {
+      if (this.addDomino(pose.x, pose.z, pose.rotY, false)) placed++;
+    }
+    return placed;
+  }
+
+  addRectangle(x1: number, z1: number, x2: number, z2: number): number {
+    let placed = 0;
+    for (const pose of computeRectanglePoses(x1, z1, x2, z2)) {
+      if (this.addDomino(pose.x, pose.z, pose.rotY, false)) placed++;
+    }
+    return placed;
+  }
+
   getBounds(): { x: number; z: number; radius: number } {
     if (this.dominos.length === 0) return { x: 0, z: 0, radius: 0.5 };
     let cx = 0;
@@ -164,7 +250,11 @@ export class DominoManager {
 
   /** Poses only — used by samples and simple callers. */
   toRecords(): LayoutPose[] {
-    return this.dominos.map((d) => ({ x: d.x, z: d.z, rotY: d.rotY }));
+    return this.dominos.map((d) => {
+      const pose: LayoutPose = { x: d.x, z: d.z, rotY: d.rotY };
+      if (d.effect) pose.effect = d.effect;
+      return pose;
+    });
   }
 
   /** Full snapshot including start piece and push direction. */
@@ -204,7 +294,17 @@ export class DominoManager {
 
     this.clear();
     for (const r of dominos) {
-      this.addDomino(r.x, r.z, r.rotY, false);
+      const added = this.addDomino(r.x, r.z, r.rotY, false);
+      if (added && r.effect) {
+        const effect =
+          (r.effect as string | undefined) === 'fart'
+            ? 'spin'
+            : (r.effect as string | undefined) === 'jump'
+              ? 'fountain'
+              : r.effect;
+        added.effect = effect;
+        this.scene.setDominoEffect(added.id, effect);
+      }
     }
     if (triggerIndex >= 0 && triggerIndex < this.dominos.length) {
       this.triggerId = this.dominos[triggerIndex].id;
@@ -257,8 +357,10 @@ export class DominoManager {
   endSimulation(): void {
     this.physics.clear();
     this.branchSeeded.clear();
+    this.scene.clearFire();
     for (const d of this.dominos) {
       this.scene.resetDominoPose(d.id, d.x, d.y, d.z, d.rotY);
+      if (d.effect) this.scene.setDominoEffect(d.id, d.effect);
     }
     this.syncTriggerMarker();
   }

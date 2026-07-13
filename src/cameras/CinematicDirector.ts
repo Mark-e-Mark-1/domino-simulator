@@ -32,15 +32,14 @@ interface ShotTarget {
   lookAt: THREE.Vector3;
 }
 
-/** Auto mode still cycles these two. */
+/** Auto mode cycles these two. */
 const AUTO_SEQUENCE: ShotName[] = ['wide', 'tracking'];
 
-/** Tour mode only uses cameras 1, 2, and 3. */
-const TOUR_SEQUENCE: ShotName[] = ['wide', 'hero', 'tracking'];
+/** Default playback shot — camera 2 (Tight Wide). */
+const DEFAULT_SHOT: ShotName = 'hero';
 
 const MIN_SHOT_SECONDS = 5.0;
-const TOUR_SHOT_SECONDS = 7.0;
-/** Soften easing for this long after each Tour cut. */
+/** Soften easing after playback begins. */
 const TOUR_BLEND_SECONDS = 2.8;
 
 /** Pull framing 50% closer than the layout radius alone. */
@@ -53,11 +52,11 @@ const HERO_ZOOM = 0.8;
 const FOCUS_Y = 0.022;
 
 /**
- * Drives the camera during playback: Tour cycles Wide / Tight Wide / Tracking
- * by default; Auto and manual shots are also available.
+ * Drives the camera during playback. Default mode stays on camera 2 (Tight Wide);
+ * Auto and manual shots are also available.
  */
 export class CinematicDirector {
-  private currentShot: ShotName = 'wide';
+  private currentShot: ShotName = DEFAULT_SHOT;
   private shotTime = 0;
   private sequenceIndex = 0;
   private smoothedLook = new THREE.Vector3();
@@ -70,7 +69,7 @@ export class CinematicDirector {
 
   /** When false, stay on the selected shot (Manual). */
   auto = false;
-  /** Default playback mode — Tour through cameras 1–3. */
+  /** Default playback mode — locked to camera 2. */
   boardOrbit = true;
 
   begin(
@@ -80,7 +79,7 @@ export class CinematicDirector {
   ): void {
     this.layoutCenter.set(center.x, 0, center.z);
     this.layoutRadius = Math.max(0.3, radius);
-    this.currentShot = 'wide';
+    this.currentShot = DEFAULT_SHOT;
     this.sequenceIndex = 0;
     this.shotTime = 0;
     this.auto = false;
@@ -88,7 +87,7 @@ export class CinematicDirector {
     this.smoothedLook.set(center.x, 0.02, center.z);
     this.smoothedFocus.set(center.x, FOCUS_Y, center.z);
 
-    const t = this.resolveShotTarget('wide', null);
+    const t = this.resolveShotTarget(DEFAULT_SHOT, null);
     camera.position.lerp(t.position, 0.45);
     this.smoothedLook.lerp(t.lookAt, 0.45);
     camera.lookAt(this.smoothedLook);
@@ -104,9 +103,7 @@ export class CinematicDirector {
   enableBoardOrbit(): void {
     this.boardOrbit = true;
     this.auto = false;
-    this.sequenceIndex = TOUR_SEQUENCE.indexOf(this.currentShot);
-    if (this.sequenceIndex < 0) this.sequenceIndex = 0;
-    this.currentShot = TOUR_SEQUENCE[this.sequenceIndex];
+    this.currentShot = DEFAULT_SHOT;
     this.shotTime = 0;
   }
 
@@ -122,14 +119,7 @@ export class CinematicDirector {
     this.smoothedFocus.lerp(this.tempFocus, 1 - Math.exp(-2.2 * dt));
 
     if (this.boardOrbit) {
-      if (this.shotTime > TOUR_SHOT_SECONDS && wave.active) {
-        this.sequenceIndex = (this.sequenceIndex + 1) % TOUR_SEQUENCE.length;
-        this.currentShot = TOUR_SEQUENCE[this.sequenceIndex];
-        this.shotTime = 0;
-      } else if (!wave.active && this.shotTime > 2.5) {
-        this.currentShot = 'wide';
-        this.sequenceIndex = 0;
-      }
+      this.currentShot = DEFAULT_SHOT;
       this.applyShot(dt, camera, wave, true);
       return;
     }
@@ -141,13 +131,13 @@ export class CinematicDirector {
     }
 
     if (this.auto && !wave.active && this.shotTime > 2.0) {
-      this.currentShot = 'wide';
+      this.currentShot = DEFAULT_SHOT;
     }
 
     this.applyShot(dt, camera, wave, this.auto);
   }
 
-  /** Ease camera toward the active shot; Tour uses extra-soft blends. */
+  /** Ease camera toward the active shot; default mode uses soft blends. */
   private applyShot(
     dt: number,
     camera: THREE.PerspectiveCamera,

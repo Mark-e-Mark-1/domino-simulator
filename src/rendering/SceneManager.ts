@@ -4,6 +4,9 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DOMINO } from '../types/layout';
+import type { DominoEffect } from '../types/layout';
+import { FireParticles } from './FireParticles';
+import { FountainParticles } from './FountainParticles';
 import { ImpactParticles } from './ImpactParticles';
 
 const TABLE_SIZE = 4;
@@ -20,6 +23,14 @@ const PALETTE = [
 ];
 const COLORS_PER_SECTION = 12;
 
+const EFFECT_COLORS: Record<DominoEffect, number> = {
+  spin: 0x2ecc71, // green so spin pieces read at a glance
+  note: 0x3d8bfd, // bright blue for musical pieces
+  fountain: 0x00b4ff, // bright water blue for fountain pieces
+  rocket: 0xe74c3c, // rocket red
+  fire: 0xff4500, // ember orange (animated while burning)
+};
+
 export class SceneManager {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -34,6 +45,7 @@ export class SceneManager {
   private instanceCount = 0;
   private readonly idToIndex = new Map<number, number>();
   private readonly indexToId: number[] = [];
+  private readonly idToBaseColor = new Map<number, THREE.Color>();
   private dominoIndex = 0;
 
   private readonly dummy = new THREE.Object3D();
@@ -49,6 +61,8 @@ export class SceneManager {
   private readonly ghostDummy = new THREE.Object3D();
   private readonly pathLine: THREE.Line;
   private ghostCapacity = 256;
+  private readonly fireParticles = new FireParticles();
+  private readonly fountainParticles = new FountainParticles();
   private readonly impactParticles = new ImpactParticles();
 
   constructor(canvas: HTMLCanvasElement) {
@@ -61,7 +75,6 @@ export class SceneManager {
       0.01,
       100,
     );
-    this.camera.position.set(0.75, 0.46, 0.7);
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -85,6 +98,9 @@ export class SceneManager {
     this.controls.zoomSpeed = 0.22;
     this.controls.rotateSpeed = 0.55;
     this.controls.panSpeed = 0.5;
+
+    this.applySetupCamera();
+    this.setLayoutControls();
 
     this.dominoGeometry = createDominoGeometry();
     this.dominoMaterial = new THREE.MeshPhysicalMaterial({
@@ -131,6 +147,8 @@ export class SceneManager {
     this.triggerMarker.visible = false;
     this.scene.add(this.triggerMarker);
 
+    this.scene.add(this.fireParticles.points);
+    this.scene.add(this.fountainParticles.points);
     this.scene.add(this.impactParticles.points);
 
     this.createTable();
@@ -276,10 +294,46 @@ export class SceneManager {
     this.dummy.scale.set(1, 1, 1);
     this.dummy.updateMatrix();
     this.mesh.setMatrixAt(index, this.dummy.matrix);
-    this.mesh.setColorAt(index, this.nextColor());
+    const color = this.nextColor();
+    this.idToBaseColor.set(id, color.clone());
+    this.mesh.setColorAt(index, color);
     this.mesh.count = this.instanceCount;
     this.matricesDirty = true;
     this.colorsDirty = true;
+  }
+
+  /** Tint a piece for its special effect (or restore the base palette color). */
+  setDominoEffect(id: number, effect: DominoEffect | undefined): void {
+    const index = this.idToIndex.get(id);
+    if (index === undefined) return;
+
+    if (effect !== 'fire') {
+      this.fireParticles.removeSource(id);
+    }
+
+    if (effect === 'fire') {
+      this.tempColor.setHex(EFFECT_COLORS.fire);
+    } else if (effect) {
+      this.tempColor.setHex(EFFECT_COLORS[effect]);
+    } else {
+      const base = this.idToBaseColor.get(id);
+      if (base) this.tempColor.copy(base);
+      else this.tempColor.setHex(PALETTE[0]);
+    }
+    this.mesh.setColorAt(index, this.tempColor);
+    this.colorsDirty = true;
+  }
+
+  private dominoWorldPosition(id: number): { x: number; y: number; z: number } | null {
+    const index = this.idToIndex.get(id);
+    if (index === undefined) return null;
+    this.mesh.getMatrixAt(index, this.tempMatrix);
+    this.dummy.position.setFromMatrixPosition(this.tempMatrix);
+    return {
+      x: this.dummy.position.x,
+      y: this.dummy.position.y,
+      z: this.dummy.position.z,
+    };
   }
 
   removeDominoMesh(id: number): void {
@@ -300,6 +354,8 @@ export class SceneManager {
     }
 
     this.idToIndex.delete(id);
+    this.idToBaseColor.delete(id);
+    this.fireParticles.removeSource(id);
     this.instanceCount--;
     this.mesh.count = this.instanceCount;
     this.matricesDirty = true;
@@ -320,6 +376,7 @@ export class SceneManager {
     this.dummy.updateMatrix();
     this.mesh.setMatrixAt(index, this.dummy.matrix);
     this.matricesDirty = true;
+    this.fireParticles.setSourcePosition(id, position.x, position.y, position.z);
   }
 
   resetDominoPose(id: number, x: number, y: number, z: number, rotY: number): void {
@@ -331,6 +388,7 @@ export class SceneManager {
     this.dummy.updateMatrix();
     this.mesh.setMatrixAt(index, this.dummy.matrix);
     this.matricesDirty = true;
+    this.fireParticles.setSourcePosition(id, x, y, z);
   }
 
   /** Highlight the trigger domino and show push direction. */
@@ -350,10 +408,7 @@ export class SceneManager {
   }
 
   raycastTable(clientX: number, clientY: number): THREE.Vector3 | null {
-    const ndc = new THREE.Vector2(
-      (clientX / window.innerWidth) * 2 - 1,
-      -(clientY / window.innerHeight) * 2 + 1,
-    );
+    const ndc = this.clientToNdc(clientX, clientY);
     this.raycaster.setFromCamera(ndc, this.camera);
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const hit = new THREE.Vector3();
@@ -367,16 +422,45 @@ export class SceneManager {
   }
 
   raycastDomino(clientX: number, clientY: number): number | null {
-    const ndc = new THREE.Vector2(
-      (clientX / window.innerWidth) * 2 - 1,
-      -(clientY / window.innerHeight) * 2 + 1,
-    );
+    const ndc = this.clientToNdc(clientX, clientY);
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObject(this.mesh, false);
     if (hits.length === 0) return null;
     const instanceId = hits[0].instanceId;
     if (instanceId === undefined) return null;
     return this.indexToId[instanceId] ?? null;
+  }
+
+  /** Map screen coords to table XZ via the domino mesh, then nearest center. */
+  pickDomino(
+    clientX: number,
+    clientY: number,
+    positions: ReadonlyArray<{ id: number; x: number; z: number }>,
+    maxDist: number,
+  ): number | null {
+    const direct = this.raycastDomino(clientX, clientY);
+    if (direct !== null) return direct;
+
+    const onTable = this.raycastTable(clientX, clientY);
+    if (!onTable) return null;
+
+    let bestId: number | null = null;
+    let bestDist = maxDist;
+    for (const d of positions) {
+      const dist = Math.hypot(d.x - onTable.x, d.z - onTable.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestId = d.id;
+      }
+    }
+    return bestId;
+  }
+
+  private clientToNdc(clientX: number, clientY: number): THREE.Vector2 {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = rect.width > 0 ? ((clientX - rect.left) / rect.width) * 2 - 1 : 0;
+    const y = rect.height > 0 ? -((clientY - rect.top) / rect.height) * 2 + 1 : 0;
+    return new THREE.Vector2(x, y);
   }
 
   addMarker(x: number, z: number): void {
@@ -461,6 +545,14 @@ export class SceneManager {
     this.scene.add(this.ghostMesh);
   }
 
+  fountainBurst(x: number, y: number, z: number): void {
+    this.fountainParticles.fountainBurst(x, y, z);
+  }
+
+  updateFountain(dt: number): void {
+    this.fountainParticles.update(dt);
+  }
+
   burstImpact(x: number, y: number, z: number, strength = 0.5): void {
     this.impactParticles.burst(x, y, z, strength);
   }
@@ -473,8 +565,36 @@ export class SceneManager {
     this.impactParticles.update(dt);
   }
 
+  /** Ignite flames on a tipped fire-effect domino (random strength per piece). */
+  igniteDominoFire(id: number): void {
+    const pos = this.dominoWorldPosition(id);
+    if (!pos) return;
+    this.fireParticles.ignite(id, pos.x, pos.y, pos.z);
+  }
+
+  updateFire(dt: number): void {
+    this.fireParticles.update(dt);
+    const t = performance.now() * 0.001;
+    for (const id of this.fireParticles.sourceIds()) {
+      const index = this.idToIndex.get(id);
+      if (index === undefined) continue;
+      const pos = this.dominoWorldPosition(id);
+      if (pos) this.fireParticles.setSourcePosition(id, pos.x, pos.y, pos.z);
+      const strength = this.fireParticles.getStrength(id) ?? 0.7;
+      const flick = 0.72 + 0.28 * strength * Math.sin(t * (9 + strength * 4) + id * 1.3);
+      this.tempColor.setRGB(1, 0.16 + 0.26 * flick, 0.02 + 0.08 * (1 - flick));
+      this.mesh.setColorAt(index, this.tempColor);
+      this.colorsDirty = true;
+    }
+  }
+
   clearImpacts(): void {
     this.impactParticles.clear();
+    this.fountainParticles.clear();
+  }
+
+  clearFire(): void {
+    this.fireParticles.clear();
   }
 
   render(): void {
@@ -493,6 +613,49 @@ export class SceneManager {
   setControlsEnabled(enabled: boolean): void {
     this.controls.enabled = enabled;
     if (enabled) this.controls.update();
+  }
+
+  /** Fixed overhead view for layout — pan and zoom only, no orbit. */
+  setLayoutControls(): void {
+    this.controls.enabled = true;
+    this.controls.enableRotate = false;
+    this.controls.enablePan = true;
+    this.controls.enableZoom = true;
+    this.controls.minPolarAngle = 0;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
+    this.controls.minDistance = 2.2;
+    this.controls.maxDistance = 9;
+    this.controls.mouseButtons = {
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    this.applySetupCamera();
+  }
+
+  /** Free orbit for manual camera during playback. */
+  setPlayOrbitControls(): void {
+    this.controls.enabled = true;
+    this.controls.enableRotate = true;
+    this.controls.enablePan = true;
+    this.controls.enableZoom = true;
+    this.controls.minPolarAngle = 0;
+    this.controls.maxPolarAngle = Math.PI / 2.05;
+    this.controls.minDistance = 0.35;
+    this.controls.maxDistance = 12;
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    this.controls.update();
+  }
+
+  private applySetupCamera(): void {
+    const height = TABLE_SIZE * 1.35;
+    this.camera.position.set(0, height, 0.001);
+    this.controls.target.set(0, 0, 0);
+    this.camera.lookAt(0, 0, 0);
+    this.controls.update();
   }
 
   resize(): void {

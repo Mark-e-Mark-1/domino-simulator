@@ -87,6 +87,96 @@ export function computeCurvePoses(points: Pt[]): Pose[] {
   return out;
 }
 
+/** Evenly spaced poses around a circle; each piece is tangent to the ring. */
+export function computeCirclePoses(
+  cx: number,
+  cz: number,
+  radius: number,
+  dominoCount?: number,
+): Pose[] {
+  const count =
+    dominoCount ?? Math.max(8, Math.round((2 * Math.PI * radius) / DOMINO.spacing));
+  const out: Pose[] = [];
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2;
+    const x = cx + radius * Math.cos(theta);
+    const z = cz + radius * Math.sin(theta);
+    const tx = -Math.sin(theta);
+    const tz = Math.cos(theta);
+    out.push({ x, z, rotY: rotYFromDirection(tx, tz) });
+  }
+  return out;
+}
+
+/** Evenly spaced poses along the perimeter of an axis-aligned rectangle. */
+export function computeRectanglePoses(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+): Pose[] {
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minZ = Math.min(z1, z2);
+  const maxZ = Math.max(z1, z2);
+  const width = Math.max(maxX - minX, DOMINO.spacing * 2);
+  const depth = Math.max(maxZ - minZ, DOMINO.spacing * 2);
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  const hw = width / 2;
+  const hd = depth / 2;
+  const corners = [
+    { x: cx - hw, z: cz - hd },
+    { x: cx + hw, z: cz - hd },
+    { x: cx + hw, z: cz + hd },
+    { x: cx - hw, z: cz + hd },
+  ];
+  const out: Pose[] = [];
+  for (let e = 0; e < 4; e++) {
+    const a = corners[e];
+    const b = corners[(e + 1) % 4];
+    const segment = computeLinePoses(a.x, a.z, b.x, b.z);
+    const start = e === 0 ? 0 : 1;
+    for (let i = start; i < segment.length; i++) {
+      out.push(segment[i]);
+    }
+  }
+  return out;
+}
+
+/** Outline polyline for circle draw previews. */
+export function sampleCirclePath(
+  cx: number,
+  cz: number,
+  radius: number,
+  steps = 64,
+): Pt[] {
+  const pts: Pt[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * Math.PI * 2;
+    pts.push({
+      x: cx + radius * Math.cos(theta),
+      z: cz + radius * Math.sin(theta),
+    });
+  }
+  return pts;
+}
+
+/** Outline polyline for rectangle draw previews. */
+export function sampleRectanglePath(x1: number, z1: number, x2: number, z2: number): Pt[] {
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minZ = Math.min(z1, z2);
+  const maxZ = Math.max(z1, z2);
+  return [
+    { x: minX, z: minZ },
+    { x: maxX, z: minZ },
+    { x: maxX, z: maxZ },
+    { x: minX, z: maxZ },
+    { x: minX, z: minZ },
+  ];
+}
+
 function catmullRom(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: number): Pt {
   const t2 = t * t;
   const t3 = t2 * t;

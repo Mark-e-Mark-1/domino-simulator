@@ -46,7 +46,46 @@ export function chainUpstream(rotY: number): { x: number; z: number } {
 
 export type AppMode = 'setup' | 'play';
 
-export type Tool = 'place' | 'line' | 'curve' | 'delete' | 'trigger';
+export type Tool =
+  | 'place'
+  | 'line'
+  | 'curve'
+  | 'circle'
+  | 'rectangle'
+  | 'delete'
+  | 'trigger'
+  | 'effect';
+
+/** Special behaviors that fire when a piece tips. */
+export type DominoEffect = 'spin' | 'note' | 'fountain' | 'rocket' | 'fire';
+
+export const DOMINO_EFFECTS: ReadonlyArray<{
+  id: DominoEffect;
+  label: string;
+  title: string;
+}> = [
+  { id: 'spin', label: '🌀 Spin', title: 'Replace a domino that spins 10 times over 5 seconds when knocked over' },
+  {
+    id: 'note',
+    label: '🎵 Note',
+    title: 'Replace a domino with a random musical-note piece',
+  },
+  {
+    id: 'fountain',
+    label: '⛲ Fountain',
+    title: 'Replace a domino that sprays a water fountain when knocked over',
+  },
+  {
+    id: 'rocket',
+    label: '🚀 Rocket',
+    title: 'Replace a domino that blasts off like a missile when tipped',
+  },
+  {
+    id: 'fire',
+    label: '🔥 Fire',
+    title: 'Replace a domino that burns with rising flames',
+  },
+];
 
 export interface DominoRecord {
   id: number;
@@ -55,12 +94,15 @@ export interface DominoRecord {
   z: number;
   /** Rotation around Y axis in radians — 0 means chain runs along +X. */
   rotY: number;
+  /** Optional special effect when knocked over. */
+  effect?: DominoEffect;
 }
 
 export interface LayoutPose {
   x: number;
   z: number;
   rotY: number;
+  effect?: DominoEffect;
 }
 
 /** Serializable layout including which piece starts the chain. */

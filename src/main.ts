@@ -12,15 +12,19 @@ import {
   toExportDocument,
 } from './core/LayoutStore';
 import {
+  computeCirclePoses,
   computeCurvePoses,
   computeLinePoses,
+  computeRectanglePoses,
+  sampleCirclePath,
   sampleCurvePath,
+  sampleRectanglePath,
 } from './core/placement';
 import { SAMPLE_LAYOUTS } from './layouts/samples';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { SceneManager } from './rendering/SceneManager';
-import type { AppMode, LayoutSnapshot, Tool } from './types/layout';
-import { DOMINO } from './types/layout';
+import type { AppMode, DominoEffect, LayoutSnapshot, Tool } from './types/layout';
+import { DOMINO, DOMINO_EFFECTS } from './types/layout';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const appRoot = document.getElementById('app')!;
@@ -45,6 +49,7 @@ const curveActions = document.getElementById('curve-actions')!;
 const btnCurveFinish = document.getElementById('btn-curve-finish') as HTMLButtonElement;
 const btnCurveCancel = document.getElementById('btn-curve-cancel') as HTMLButtonElement;
 const toolButtons = document.querySelectorAll<HTMLButtonElement>('.tool-btn');
+const effectButtonsRoot = document.getElementById('effect-buttons')!;
 
 const btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement;
 const btnFullscreenHud = document.getElementById('btn-fullscreen-hud') as HTMLButtonElement;
@@ -68,14 +73,14 @@ const director = new CinematicDirector();
 
 let mode: AppMode = 'setup';
 let tool: Tool = 'place';
+let selectedEffect: DominoEffect | null = null;
 let lineStart: { x: number; z: number } | null = null;
+let effectRectStart: { x: number; z: number } | null = null;
 let curvePoints: Array<{ x: number; z: number }> = [];
 let trigger: { id: number; dirX: number; dirZ: number } | null = null;
 let lastFrame = performance.now();
 let slowMo = false;
 let manualOrbit = false;
-let savedCameraPos: { x: number; y: number; z: number } | null = null;
-let savedCameraTarget: { x: number; y: number; z: number } | null = null;
 let hudHideTimer: number | null = null;
 let hudPinned = false;
 /** Chain-end dominos that already got a finale blast this run. */
@@ -118,6 +123,7 @@ function redo(): void {
 
 async function boot(): Promise<void> {
   await physics.init();
+  renderEffectButtons();
   dominos.loadRecords(SAMPLE_LAYOUTS[0].dominos);
   renderLibrary();
   updateFullscreenButton();
@@ -134,6 +140,7 @@ function setMode(next: AppMode): void {
   toolButtons.forEach((btn) => {
     btn.disabled = mode === 'play';
   });
+  syncEffectButtons();
   btnPlay.disabled = mode === 'play' || playStarting || dominos.count === 0;
   btnReset.disabled = mode === 'setup' && !playStarting;
   btnClear.disabled = mode === 'play';
@@ -146,17 +153,52 @@ function setMode(next: AppMode): void {
     document.body.classList.add('hud-visible');
     hudPinned = false;
     dominos.syncTriggerMarker();
+    scene.setLayoutControls();
   }
 }
 
 function setTool(next: Tool): void {
   tool = next;
+  if (next !== 'effect') selectedEffect = null;
   lineStart = null;
+  cancelEffectRect();
   if (tool !== 'curve') cancelCurve();
   scene.clearDrawPreview();
   toolButtons.forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   });
+  syncEffectButtons();
+}
+
+function setEffectTool(effect: DominoEffect): void {
+  cancelEffectRect();
+  selectedEffect = effect;
+  setTool('effect');
+}
+
+function syncEffectButtons(): void {
+  effectButtonsRoot.querySelectorAll<HTMLButtonElement>('.effect-btn').forEach((btn) => {
+    btn.classList.toggle(
+      'active',
+      tool === 'effect' && btn.dataset.effect === selectedEffect,
+    );
+    btn.disabled = mode === 'play';
+  });
+}
+
+function renderEffectButtons(): void {
+  effectButtonsRoot.innerHTML = '';
+  for (const effect of DOMINO_EFFECTS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'effect-btn';
+    btn.dataset.effect = effect.id;
+    btn.title = effect.title;
+    btn.textContent = effect.label;
+    btn.addEventListener('click', () => setEffectTool(effect.id));
+    effectButtonsRoot.appendChild(btn);
+  }
+  syncEffectButtons();
 }
 
 function clearHudTimer(): void {
@@ -268,9 +310,6 @@ async function play(): Promise<void> {
     dominos.syncVisuals();
   }
 
-  savedCameraPos = { ...scene.camera.position };
-  savedCameraTarget = { ...scene.controls.target };
-
   const lead = dominos.getById(trigger.id);
   const bounds = dominos.getBounds();
   waveTracker.reset(
@@ -312,16 +351,9 @@ function reset(): void {
   finaleFired.clear();
   rowEndIds.clear();
   chainNeighbors.clear();
-  if (savedCameraPos && savedCameraTarget) {
-    scene.camera.position.set(savedCameraPos.x, savedCameraPos.y, savedCameraPos.z);
-    scene.controls.target.set(
-      savedCameraTarget.x,
-      savedCameraTarget.y,
-      savedCameraTarget.z,
-    );
-  }
-  scene.setControlsEnabled(true);
+  scene.setLayoutControls();
   scene.clearImpacts();
+  scene.clearFire();
   setMode('setup');
   updateUI();
 }
@@ -332,15 +364,13 @@ function updatePlaybackUI(): void {
   btnCinematic.textContent = manualOrbit
     ? '🎥 Free'
     : director.boardOrbit
-      ? '🎥 Tour'
+      ? '🎥 Cam 2'
       : director.auto
         ? '🎥 Auto'
         : '🎥 Manual';
   shotLabel.textContent = manualOrbit
     ? 'Camera: Free Orbit'
-    : director.boardOrbit
-      ? `Tour: ${SHOT_LABELS[director.shot]}`
-      : `Camera: ${SHOT_LABELS[director.shot]}`;
+    : `Camera: ${SHOT_LABELS[director.shot]}`;
 }
 
 function toggleSlowMo(): void {
@@ -372,7 +402,7 @@ function enableManualOrbit(): void {
     0.02,
     waveTrackerState.z,
   );
-  scene.setControlsEnabled(true);
+  scene.setPlayOrbitControls();
   updatePlaybackUI();
 }
 
@@ -403,6 +433,18 @@ function clearAll(): void {
   if (dominos.count > 0) pushUndo();
   dominos.clear();
   updateUI();
+}
+
+function cancelDragTool(): void {
+  lineStart = null;
+  scene.clearMarkers();
+  scene.clearDrawPreview();
+}
+
+function cancelEffectRect(): void {
+  effectRectStart = null;
+  scene.clearMarkers();
+  scene.clearDrawPreview();
 }
 
 /* ---- Layout library ---- */
@@ -510,7 +552,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (mode !== 'setup' || e.button !== 0) return;
 
   if (tool === 'delete') {
-    const id = scene.raycastDomino(e.clientX, e.clientY);
+    const id = dominos.pickDomino(e.clientX, e.clientY);
     if (id !== null) {
       pushUndo();
       dominos.removeDomino(id);
@@ -520,10 +562,50 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 
   if (tool === 'trigger') {
-    const id = scene.raycastDomino(e.clientX, e.clientY);
+    const id = dominos.pickDomino(e.clientX, e.clientY);
     if (id !== null) {
       dominos.setTrigger(id);
     }
+    return;
+  }
+
+  if (tool === 'effect' && selectedEffect) {
+    const dominoId = dominos.pickDomino(e.clientX, e.clientY);
+    if (!effectRectStart && dominoId !== null) {
+      pushUndo();
+      dominos.setEffect(dominoId, selectedEffect);
+      updateUI();
+      return;
+    }
+
+    const hit = scene.raycastTable(e.clientX, e.clientY);
+    if (!hit) return;
+
+    if (!effectRectStart) {
+      effectRectStart = { x: hit.x, z: hit.z };
+      scene.addMarker(effectRectStart.x, effectRectStart.z);
+      scene.clearDrawPreview();
+      return;
+    }
+
+    const ids = dominos.getIdsInRect(
+      effectRectStart.x,
+      effectRectStart.z,
+      hit.x,
+      hit.z,
+    );
+    if (ids.length > 0) {
+      pushUndo();
+      dominos.setEffectsInRect(
+        effectRectStart.x,
+        effectRectStart.z,
+        hit.x,
+        hit.z,
+        selectedEffect,
+      );
+    }
+    cancelEffectRect();
+    updateUI();
     return;
   }
 
@@ -545,9 +627,38 @@ canvas.addEventListener('pointerdown', (e) => {
     } else {
       pushUndo();
       dominos.addLine(lineStart.x, lineStart.z, hit.x, hit.z);
-      lineStart = null;
-      scene.clearMarkers();
+      cancelDragTool();
+      updateUI();
+    }
+    return;
+  }
+
+  if (tool === 'circle') {
+    if (!lineStart) {
+      lineStart = { x: dominos.snap(hit.x), z: dominos.snap(hit.z) };
+      scene.addMarker(lineStart.x, lineStart.z);
       scene.clearDrawPreview();
+    } else {
+      const radius = Math.hypot(hit.x - lineStart.x, hit.z - lineStart.z);
+      if (radius >= DOMINO.spacing * 0.5) {
+        pushUndo();
+        dominos.addCircle(lineStart.x, lineStart.z, radius);
+      }
+      cancelDragTool();
+      updateUI();
+    }
+    return;
+  }
+
+  if (tool === 'rectangle') {
+    if (!lineStart) {
+      lineStart = { x: dominos.snap(hit.x), z: dominos.snap(hit.z) };
+      scene.addMarker(lineStart.x, lineStart.z);
+      scene.clearDrawPreview();
+    } else {
+      pushUndo();
+      dominos.addRectangle(lineStart.x, lineStart.z, hit.x, hit.z);
+      cancelDragTool();
       updateUI();
     }
     return;
@@ -562,13 +673,53 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 function updateDrawPreview(cursor: { x: number; z: number } | null): void {
-  if (tool === 'line' && lineStart) {
+  if (tool === 'effect' && selectedEffect && effectRectStart) {
+    const end = cursor ?? effectRectStart;
+    const ids = dominos.getIdsInRect(
+      effectRectStart.x,
+      effectRectStart.z,
+      end.x,
+      end.z,
+    );
+    const poses = ids
+      .map((id) => dominos.getById(id))
+      .filter((d): d is NonNullable<typeof d> => d !== undefined)
+      .map((d) => ({ x: d.x, z: d.z, rotY: d.rotY }));
+    scene.setDrawPreview(
+      poses,
+      sampleRectanglePath(effectRectStart.x, effectRectStart.z, end.x, end.z),
+    );
+    return;
+  }
+
+  if (lineStart && (tool === 'line' || tool === 'circle' || tool === 'rectangle')) {
     const end = cursor ?? lineStart;
-    const poses = computeLinePoses(lineStart.x, lineStart.z, end.x, end.z);
-    scene.setDrawPreview(poses, [
-      { x: lineStart.x, z: lineStart.z },
-      { x: end.x, z: end.z },
-    ]);
+
+    if (tool === 'line') {
+      const poses = computeLinePoses(lineStart.x, lineStart.z, end.x, end.z);
+      scene.setDrawPreview(poses, [
+        { x: lineStart.x, z: lineStart.z },
+        { x: end.x, z: end.z },
+      ]);
+      return;
+    }
+
+    if (tool === 'circle') {
+      const radius = Math.max(
+        Math.hypot(end.x - lineStart.x, end.z - lineStart.z),
+        (8 * DOMINO.spacing) / (2 * Math.PI),
+      );
+      scene.setDrawPreview(
+        computeCirclePoses(lineStart.x, lineStart.z, radius),
+        sampleCirclePath(lineStart.x, lineStart.z, radius),
+      );
+      return;
+    }
+
+    scene.setDrawPreview(
+      computeRectanglePoses(lineStart.x, lineStart.z, end.x, end.z),
+      sampleRectanglePath(lineStart.x, lineStart.z, end.x, end.z),
+    );
     return;
   }
 
@@ -590,8 +741,16 @@ canvas.addEventListener('pointermove', (e) => {
     revealHud(true);
     return;
   }
-  if (tool !== 'line' && tool !== 'curve') return;
-  if (tool === 'line' && !lineStart) return;
+  if (
+    tool !== 'line' &&
+    tool !== 'curve' &&
+    tool !== 'circle' &&
+    tool !== 'rectangle' &&
+    !(tool === 'effect' && effectRectStart)
+  ) {
+    return;
+  }
+  if ((tool === 'line' || tool === 'circle' || tool === 'rectangle') && !lineStart) return;
   if (tool === 'curve' && curvePoints.length === 0) return;
 
   const hit = scene.raycastTable(e.clientX, e.clientY);
@@ -702,12 +861,13 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     dominos.togglePushDirection();
   }
+  if (e.key === '6') setTool('circle');
+  if (e.key === '7') setTool('rectangle');
   if (e.key === 'Enter' && tool === 'curve') finishCurve();
   if (e.key === 'Escape') {
     cancelCurve();
-    lineStart = null;
-    scene.clearMarkers();
-    scene.clearDrawPreview();
+    cancelDragTool();
+    cancelEffectRect();
   }
   if (e.key === ' ') {
     e.preventDefault();
@@ -741,6 +901,22 @@ function tick(now: number): void {
     }
     for (const f of wave.newlyFallen) {
       scene.burstImpact(f.x, DOMINO.height * 0.4, f.z, 0.4);
+      const record = dominos.getById(f.id);
+      if (record?.effect === 'spin') {
+        physics.spinDomino(f.id);
+        audio.playSpin(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'note') {
+        audio.playNote(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'fountain') {
+        scene.fountainBurst(f.x, DOMINO.height * 0.55, f.z);
+        audio.playFountain(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'rocket') {
+        physics.rocketDomino(f.id, record.rotY);
+        scene.burstImpact(f.x, DOMINO.height * 0.5, f.z, 0.95);
+        audio.playRocketLaunch(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'fire') {
+        scene.igniteDominoFire(f.id);
+      }
     }
 
     // Finale when cascade reaches the tip of any row (neighbors already down)
@@ -769,10 +945,13 @@ function tick(now: number): void {
       });
     }
     scene.updateImpacts(simDt);
+    scene.updateFountain(simDt);
   } else {
     scene.updateImpacts(dt);
+    scene.updateFountain(dt);
   }
 
+  scene.updateFire(dt);
   scene.render();
   requestAnimationFrame(tick);
 }

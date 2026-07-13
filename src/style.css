@@ -143,6 +143,61 @@ header h1 {
   cursor: not-allowed;
 }
 
+#effects {
+  margin-bottom: 12px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.effects-label {
+  margin: 8px 0 6px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8888a0;
+}
+
+.effects-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.effect-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c8c8d4;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.effect-btn:hover:not(:disabled) {
+  background: rgba(237, 179, 99, 0.12);
+  color: #f0d9a8;
+}
+
+.effect-btn.active {
+  background: rgba(237, 179, 99, 0.22);
+  border-color: rgba(237, 179, 99, 0.5);
+  color: #f6ce8f;
+}
+
+.effect-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+body.play-mode #effects {
+  display: none;
+}
+
 #actions {
   display: flex;
   flex-direction: column;
