@@ -24,7 +24,7 @@ import { SAMPLE_LAYOUTS } from './layouts/samples';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { SceneManager } from './rendering/SceneManager';
 import type { AppMode, DominoEffect, LayoutSnapshot, Tool } from './types/layout';
-import { DOMINO, DOMINO_EFFECTS } from './types/layout';
+import { DOMINO, DOMINO_EFFECTS, chainForward } from './types/layout';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const appRoot = document.getElementById('app')!;
@@ -48,6 +48,8 @@ const libraryToggle = document.getElementById('btn-library-toggle')!;
 const curveActions = document.getElementById('curve-actions')!;
 const btnCurveFinish = document.getElementById('btn-curve-finish') as HTMLButtonElement;
 const btnCurveCancel = document.getElementById('btn-curve-cancel') as HTMLButtonElement;
+const btnLayoutCamera = document.getElementById('btn-layout-camera') as HTMLButtonElement;
+const layoutCameraHint = document.getElementById('layout-camera-hint')!;
 const toolButtons = document.querySelectorAll<HTMLButtonElement>('.tool-btn');
 const effectButtonsRoot = document.getElementById('effect-buttons')!;
 
@@ -76,6 +78,7 @@ let tool: Tool = 'place';
 let selectedEffect: DominoEffect | null = null;
 let lineStart: { x: number; z: number } | null = null;
 let effectRectStart: { x: number; z: number } | null = null;
+let layoutCameraFixed = true;
 let curvePoints: Array<{ x: number; z: number }> = [];
 let trigger: { id: number; dirX: number; dirZ: number } | null = null;
 let lastFrame = performance.now();
@@ -127,6 +130,7 @@ async function boot(): Promise<void> {
   dominos.loadRecords(SAMPLE_LAYOUTS[0].dominos);
   renderLibrary();
   updateFullscreenButton();
+  updateLayoutCameraUI();
   document.body.classList.add('hud-visible');
   updateUI();
   requestAnimationFrame(tick);
@@ -153,8 +157,29 @@ function setMode(next: AppMode): void {
     document.body.classList.add('hud-visible');
     hudPinned = false;
     dominos.syncTriggerMarker();
-    scene.setLayoutControls();
+    syncLayoutCamera();
   }
+}
+
+function syncLayoutCamera(): void {
+  scene.setLayoutControls(layoutCameraFixed);
+  updateLayoutCameraUI();
+}
+
+function toggleLayoutCamera(): void {
+  layoutCameraFixed = !layoutCameraFixed;
+  syncLayoutCamera();
+}
+
+function updateLayoutCameraUI(): void {
+  btnLayoutCamera.classList.toggle('toggled', !layoutCameraFixed);
+  btnLayoutCamera.textContent = layoutCameraFixed ? '📷 Fixed' : '📷 3D';
+  btnLayoutCamera.title = layoutCameraFixed
+    ? 'Switch to free 3D camera'
+    : 'Switch to fixed top-down camera';
+  layoutCameraHint.textContent = layoutCameraFixed
+    ? 'Scroll to zoom · Right-drag to pan · F full screen'
+    : 'Drag to orbit · Scroll to zoom · Right-drag to pan · F full screen';
 }
 
 function setTool(next: Tool): void {
@@ -351,7 +376,7 @@ function reset(): void {
   finaleFired.clear();
   rowEndIds.clear();
   chainNeighbors.clear();
-  scene.setLayoutControls();
+  syncLayoutCamera();
   scene.clearImpacts();
   scene.clearFire();
   setMode('setup');
@@ -781,6 +806,7 @@ btnCinematic.addEventListener('click', () => {
   else enableBoardOrbit();
 });
 btnClear.addEventListener('click', clearAll);
+btnLayoutCamera.addEventListener('click', toggleLayoutCamera);
 btnUndo.addEventListener('click', undo);
 btnRedo.addEventListener('click', redo);
 btnSave.addEventListener('click', saveCurrentLayout);
@@ -907,6 +933,12 @@ function tick(now: number): void {
         audio.playSpin(Math.max(-1, Math.min(1, f.x * 0.6)));
       } else if (record?.effect === 'note') {
         audio.playNote(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'chime') {
+        audio.playChime(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'drum') {
+        audio.playDrum(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'steelDrums') {
+        audio.playSteelDrums(Math.max(-1, Math.min(1, f.x * 0.6)));
       } else if (record?.effect === 'fountain') {
         scene.fountainBurst(f.x, DOMINO.height * 0.55, f.z);
         audio.playFountain(Math.max(-1, Math.min(1, f.x * 0.6)));
@@ -916,6 +948,62 @@ function tick(now: number): void {
         audio.playRocketLaunch(Math.max(-1, Math.min(1, f.x * 0.6)));
       } else if (record?.effect === 'fire') {
         scene.igniteDominoFire(f.id);
+      } else if (record?.effect === 'confetti') {
+        scene.confettiBurst(f.x, DOMINO.height * 0.55, f.z);
+        audio.playConfetti(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'fireworks') {
+        scene.launchFirework(f.x, DOMINO.height * 0.5, f.z);
+        audio.playFirework(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'light') {
+        scene.igniteDominoLight(f.id);
+        audio.playLight(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'bubbles') {
+        scene.igniteDominoBubbles(f.id);
+        audio.playBubbles(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'bounce') {
+        physics.bounceDomino(f.id);
+        audio.playBounce(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'float') {
+        physics.floatDomino(f.id);
+        audio.playFloat(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'smoke') {
+        scene.igniteDominoSmoke(f.id);
+        audio.playSmoke(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'siren') {
+        audio.playSiren(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'volcano') {
+        scene.eruptVolcano(f.id);
+        audio.playVolcano(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'laser') {
+        const target = dominos.findDownstreamNeighbor(f.id, chainNeighbors);
+        const beamY = DOMINO.height * 0.5;
+        if (target) {
+          scene.fireLaser(f.x, beamY, f.z, target.x, beamY, target.z);
+          const fwd = chainForward(record.rotY);
+          physics.pushDomino(target.id, fwd.x, fwd.z);
+        } else {
+          const fwd = chainForward(record.rotY);
+          scene.fireLaser(
+            f.x,
+            beamY,
+            f.z,
+            f.x + fwd.x * DOMINO.spacing * 2.2,
+            beamY,
+            f.z + fwd.z * DOMINO.spacing * 2.2,
+          );
+        }
+        audio.playLaser(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'snow') {
+        scene.igniteDominoSnow(f.id);
+        audio.playSnow(Math.max(-1, Math.min(1, f.x * 0.6)));
+      } else if (record?.effect === 'magnet') {
+        const target = dominos.findNearestNeighbor(f.id);
+        const beamY = DOMINO.height * 0.5;
+        if (target) {
+          physics.magnetDomino(f.id, target.id);
+          scene.fireMagnetBeam(f.x, beamY, f.z, target.x, beamY, target.z);
+        }
+        audio.playMagnet(Math.max(-1, Math.min(1, f.x * 0.6)));
       }
     }
 
@@ -946,12 +1034,22 @@ function tick(now: number): void {
     }
     scene.updateImpacts(simDt);
     scene.updateFountain(simDt);
+    scene.updateConfetti(simDt);
+    scene.updateFireworks(simDt);
   } else {
     scene.updateImpacts(dt);
     scene.updateFountain(dt);
+    scene.updateConfetti(dt);
+    scene.updateFireworks(dt);
   }
 
   scene.updateFire(dt);
+  scene.updateSmoke(dt);
+  scene.updateSnow(dt);
+  scene.updateLight(dt);
+  scene.updateLasers(dt);
+  scene.updateRipples(dt);
+  scene.updateBubbles(dt);
   scene.render();
   requestAnimationFrame(tick);
 }

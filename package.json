@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "build:local": "tsc && vite build --base ./",
+    "preview": "vite preview",
+    "start": "npm run dev"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.14.0",

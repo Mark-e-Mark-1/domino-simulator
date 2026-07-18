@@ -57,7 +57,27 @@ export type Tool =
   | 'effect';
 
 /** Special behaviors that fire when a piece tips. */
-export type DominoEffect = 'spin' | 'note' | 'fountain' | 'rocket' | 'fire';
+export type DominoEffect =
+  | 'spin'
+  | 'note'
+  | 'chime'
+  | 'drum'
+  | 'steelDrums'
+  | 'fountain'
+  | 'rocket'
+  | 'fire'
+  | 'confetti'
+  | 'fireworks'
+  | 'light'
+  | 'bubbles'
+  | 'bounce'
+  | 'float'
+  | 'smoke'
+  | 'siren'
+  | 'volcano'
+  | 'laser'
+  | 'snow'
+  | 'magnet';
 
 export const DOMINO_EFFECTS: ReadonlyArray<{
   id: DominoEffect;
@@ -69,6 +89,21 @@ export const DOMINO_EFFECTS: ReadonlyArray<{
     id: 'note',
     label: '🎵 Note',
     title: 'Replace a domino with a random musical-note piece',
+  },
+  {
+    id: 'chime',
+    label: '🔔 Chime',
+    title: 'Replace a domino that rings a soft bell chime when knocked over',
+  },
+  {
+    id: 'drum',
+    label: '🥁 Drum',
+    title: 'Replace a domino that plays a kick, snare, or hi-hat when tipped',
+  },
+  {
+    id: 'steelDrums',
+    label: '🛢️ Steel',
+    title: 'Replace a domino that rings a bright steel-pan note when knocked over',
   },
   {
     id: 'fountain',
@@ -84,6 +119,66 @@ export const DOMINO_EFFECTS: ReadonlyArray<{
     id: 'fire',
     label: '🔥 Fire',
     title: 'Replace a domino that burns with rising flames',
+  },
+  {
+    id: 'confetti',
+    label: '🎊 Confetti',
+    title: 'Replace a domino that showers colorful confetti when knocked over',
+  },
+  {
+    id: 'fireworks',
+    label: '🎆 Fireworks',
+    title: 'Replace a domino that launches fireworks into the air when tipped',
+  },
+  {
+    id: 'light',
+    label: '💡 Light',
+    title: 'Replace a domino that glows and casts warm light when knocked over',
+  },
+  {
+    id: 'bubbles',
+    label: '🫧 Bubbles',
+    title: 'Replace a domino that releases slow-rising bubbles when tipped',
+  },
+  {
+    id: 'bounce',
+    label: '🏀 Bounce',
+    title: 'Replace a domino that rebounds elastically when knocked over',
+  },
+  {
+    id: 'float',
+    label: '🎈 Float',
+    title: 'Replace a domino that falls slowly in low gravity when tipped',
+  },
+  {
+    id: 'smoke',
+    label: '💨 Smoke',
+    title: 'Replace a domino that billows lingering smoke when knocked over',
+  },
+  {
+    id: 'siren',
+    label: '🚨 Siren',
+    title: 'Replace a domino that sounds a rising-falling siren when tipped',
+  },
+  {
+    id: 'volcano',
+    label: '🌋 Volcano',
+    title: 'Replace a domino that erupts with fire, smoke, and a ground shockwave',
+  },
+  {
+    id: 'laser',
+    label: '🔴 Laser',
+    title: 'Replace a domino that fires a laser beam at the next piece in the chain',
+  },
+  {
+    id: 'snow',
+    label: '❄️ Snow',
+    title: 'Replace a domino that showers soft falling snowflakes when tipped',
+  },
+  {
+    id: 'magnet',
+    label: '🧲 Magnet',
+    title: 'Replace a domino that pulls toward the nearest neighbor before falling',
   },
 ];
 

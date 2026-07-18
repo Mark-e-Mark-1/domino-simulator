@@ -194,8 +194,35 @@ header h1 {
   cursor: not-allowed;
 }
 
-body.play-mode #effects {
+body.play-mode #effects,
+body.play-mode #setup-camera {
   display: none;
+}
+
+#setup-camera {
+  margin-bottom: 12px;
+}
+
+#setup-camera button {
+  width: 100%;
+  padding: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c8c8d4;
+  cursor: pointer;
+}
+
+#setup-camera button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+#setup-camera button.toggled {
+  background: rgba(237, 179, 99, 0.2);
+  border-color: rgba(237, 179, 99, 0.45);
+  color: #f6ce8f;
 }
 
 #actions {

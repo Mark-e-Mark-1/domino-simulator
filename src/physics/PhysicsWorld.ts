@@ -12,10 +12,31 @@ const DOMINO_DENSITY = 1800;
 
 const SPIN_ROTATIONS = 10;
 const SPIN_DURATION_SEC = 5;
+const BOUNCE_DURATION_SEC = 4;
+const FLOAT_DURATION_SEC = 4.5;
+const MAGNET_DURATION_SEC = 2.4;
+const DEFAULT_RESTITUTION = 0.1;
+const DEFAULT_FRICTION = 0.5;
+const DEFAULT_LINEAR_DAMPING = 0.01;
+const DEFAULT_ANGULAR_DAMPING = 0.01;
 
 interface ActiveSpin {
   remaining: number;
   omegaY: number;
+}
+
+interface ActiveBounce {
+  remaining: number;
+}
+
+interface ActiveFloat {
+  remaining: number;
+}
+
+interface ActiveMagnet {
+  remaining: number;
+  targetId: number;
+  strength: number;
 }
 
 export class PhysicsWorld {
@@ -25,6 +46,9 @@ export class PhysicsWorld {
   private eventQueue: RAPIER.EventQueue | null = null;
   private initialized = false;
   private readonly spinning = new Map<number, ActiveSpin>();
+  private readonly bouncing = new Map<number, ActiveBounce>();
+  private readonly floating = new Map<number, ActiveFloat>();
+  private readonly magnetized = new Map<number, ActiveMagnet>();
 
   async init(): Promise<void> {
     if (this.initialized) return;
@@ -173,6 +197,80 @@ export class PhysicsWorld {
     body.applyImpulse({ x: 0, y: 0.006 + Math.random() * 0.004, z: 0 }, true);
   }
 
+  /** Extra bouncy restitution so the domino rebounds off the table and neighbors. */
+  bounceDomino(id: number): void {
+    const handle = this.bodies.get(id);
+    if (!handle) return;
+
+    const body = handle.body;
+    body.wakeUp();
+    body.setLinearDamping(0.003);
+    body.setAngularDamping(0.003);
+    handle.collider.setRestitution(0.62 + Math.random() * 0.28);
+    handle.collider.setFriction(0.22 + Math.random() * 0.18);
+
+    const av = body.angvel();
+    body.setAngvel(
+      {
+        x: av.x + (Math.random() - 0.5) * 2.5,
+        y: av.y + (Math.random() - 0.5) * 1.2,
+        z: av.z + (Math.random() - 0.5) * 2.5,
+      },
+      true,
+    );
+
+    body.applyImpulse(
+      {
+        x: (Math.random() - 0.5) * 0.004,
+        y: 0.011 + Math.random() * 0.009,
+        z: (Math.random() - 0.5) * 0.004,
+      },
+      true,
+    );
+
+    this.bouncing.set(id, { remaining: BOUNCE_DURATION_SEC });
+  }
+
+  /** Low gravity so the domino tips and falls in slow motion. */
+  floatDomino(id: number): void {
+    const handle = this.bodies.get(id);
+    if (!handle) return;
+
+    const body = handle.body;
+    body.wakeUp();
+    body.setGravityScale(0.12 + Math.random() * 0.18, true);
+    body.setLinearDamping(0.003);
+    body.setAngularDamping(0.005);
+
+    body.applyImpulse(
+      {
+        x: (Math.random() - 0.5) * 0.003,
+        y: 0.007 + Math.random() * 0.006,
+        z: (Math.random() - 0.5) * 0.003,
+      },
+      true,
+    );
+
+    this.floating.set(id, { remaining: FLOAT_DURATION_SEC });
+  }
+
+  /** Pull a tipping domino toward a nearby target for a short time. */
+  magnetDomino(id: number, targetId: number): void {
+    const handle = this.bodies.get(id);
+    const target = this.bodies.get(targetId);
+    if (!handle || !target) return;
+
+    handle.body.wakeUp();
+    handle.body.setLinearDamping(0.006);
+    handle.body.setAngularDamping(0.008);
+
+    this.magnetized.set(id, {
+      remaining: MAGNET_DURATION_SEC,
+      targetId,
+      strength: 0.75 + Math.random() * 0.55,
+    });
+  }
+
   private maintainSpinning(dt: number): void {
     for (const [id, spin] of [...this.spinning]) {
       spin.remaining -= dt;
@@ -190,6 +288,95 @@ export class PhysicsWorld {
       body.wakeUp();
       const av = body.angvel();
       body.setAngvel({ x: av.x, y: spin.omegaY, z: av.z }, true);
+    }
+  }
+
+  private maintainBouncing(dt: number): void {
+    for (const [id, bounce] of [...this.bouncing]) {
+      bounce.remaining -= dt;
+      if (bounce.remaining <= 0) {
+        const handle = this.bodies.get(id);
+        if (handle) {
+          handle.collider.setRestitution(DEFAULT_RESTITUTION);
+          handle.collider.setFriction(DEFAULT_FRICTION);
+          handle.body.setLinearDamping(DEFAULT_LINEAR_DAMPING);
+          handle.body.setAngularDamping(DEFAULT_ANGULAR_DAMPING);
+        }
+        this.bouncing.delete(id);
+        continue;
+      }
+
+      const body = this.bodies.get(id)?.body;
+      if (!body) {
+        this.bouncing.delete(id);
+        continue;
+      }
+      body.wakeUp();
+    }
+  }
+
+  private maintainFloating(dt: number): void {
+    for (const [id, float] of [...this.floating]) {
+      float.remaining -= dt;
+      if (float.remaining <= 0) {
+        const body = this.bodies.get(id)?.body;
+        if (body) {
+          body.setGravityScale(1, true);
+          body.setLinearDamping(DEFAULT_LINEAR_DAMPING);
+          body.setAngularDamping(DEFAULT_ANGULAR_DAMPING);
+        }
+        this.floating.delete(id);
+        continue;
+      }
+
+      const body = this.bodies.get(id)?.body;
+      if (!body) {
+        this.floating.delete(id);
+        continue;
+      }
+      body.wakeUp();
+    }
+  }
+
+  private maintainMagnetism(dt: number): void {
+    for (const [id, magnet] of [...this.magnetized]) {
+      magnet.remaining -= dt;
+      if (magnet.remaining <= 0) {
+        const body = this.bodies.get(id)?.body;
+        if (body) {
+          body.setLinearDamping(DEFAULT_LINEAR_DAMPING);
+          body.setAngularDamping(DEFAULT_ANGULAR_DAMPING);
+        }
+        this.magnetized.delete(id);
+        continue;
+      }
+
+      const handle = this.bodies.get(id);
+      const target = this.bodies.get(magnet.targetId);
+      if (!handle || !target) {
+        this.magnetized.delete(id);
+        continue;
+      }
+
+      const body = handle.body;
+      body.wakeUp();
+      const pos = body.translation();
+      const tpos = target.body.translation();
+      const dx = tpos.x - pos.x;
+      const dy = tpos.y - pos.y;
+      const dz = tpos.z - pos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 1e-4) continue;
+
+      const pull = (0.0014 * magnet.strength) / (dist + 0.04);
+      body.applyImpulse(
+        {
+          x: (dx / dist) * pull,
+          y: (dy / dist) * pull * 0.35,
+          z: (dz / dist) * pull,
+        },
+        true,
+      );
     }
   }
 
@@ -235,6 +422,9 @@ export class PhysicsWorld {
       remaining -= step;
     }
     this.maintainSpinning(dt);
+    this.maintainBouncing(dt);
+    this.maintainFloating(dt);
+    this.maintainMagnetism(dt);
   }
 
   clear(): void {
@@ -246,6 +436,9 @@ export class PhysicsWorld {
     this.bodies.clear();
     this.dominoColliders.clear();
     this.spinning.clear();
+    this.bouncing.clear();
+    this.floating.clear();
+    this.magnetized.clear();
     this.world = null;
     this.eventQueue = null;
   }

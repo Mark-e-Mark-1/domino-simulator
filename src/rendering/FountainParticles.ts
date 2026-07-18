@@ -110,23 +110,20 @@ export class FountainParticles {
     const p = this.alloc();
     if (!p) return;
 
-    const speed = 0.55 + Math.random() * 1.35;
+    const speed = 0.95 + Math.random() * 1.05;
+    const cone = 0.04 + Math.random() * 0.07;
     const theta = Math.random() * Math.PI * 2;
-    const elev = 0.25 + Math.random() * 1.15;
-    const horiz = Math.sin(elev);
-    const sx = Math.cos(theta) * horiz;
-    const sz = Math.sin(theta) * horiz;
-    const sy = Math.cos(elev) * (0.65 + Math.random() * 1.15);
+    const horiz = cone * speed * (0.35 + Math.random() * 0.65);
 
     p.alive = true;
     p.maxLife = 1.6 + Math.random() * 2.4;
     p.life = p.maxLife;
-    p.x = x + (Math.random() - 0.5) * 0.018;
-    p.y = y + Math.random() * 0.02;
-    p.z = z + (Math.random() - 0.5) * 0.018;
-    p.vx = sx * speed;
-    p.vy = sy * speed;
-    p.vz = sz * speed;
+    p.x = x + (Math.random() - 0.5) * 0.006;
+    p.y = y + Math.random() * 0.008;
+    p.z = z + (Math.random() - 0.5) * 0.006;
+    p.vx = Math.cos(theta) * horiz;
+    p.vy = speed * (0.9 + Math.random() * 0.14);
+    p.vz = Math.sin(theta) * horiz;
 
     const tint = Math.random();
     if (tint < 0.35) {
@@ -172,17 +169,17 @@ export class FountainParticles {
       }
 
       p.vy -= 2.0 * dt;
-      p.vx *= 1 - 0.35 * dt;
-      p.vz *= 1 - 0.35 * dt;
+      p.vx *= 1 - 0.55 * dt;
+      p.vz *= 1 - 0.55 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
 
       if (p.y < 0.004) {
         p.y = 0.004;
-        p.vy *= -0.12;
-        p.vx *= 0.55;
-        p.vz *= 0.55;
+        p.vy *= -0.08;
+        p.vx *= 0.22;
+        p.vz *= 0.22;
       }
 
       const fade = p.life / p.maxLife;

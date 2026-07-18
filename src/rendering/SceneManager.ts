@@ -5,9 +5,17 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DOMINO } from '../types/layout';
 import type { DominoEffect } from '../types/layout';
+import { BubbleParticles } from './BubbleParticles';
+import { ConfettiParticles } from './ConfettiParticles';
+import { DominoLights } from './DominoLights';
 import { FireParticles } from './FireParticles';
+import { FireworksParticles } from './FireworksParticles';
 import { FountainParticles } from './FountainParticles';
+import { GroundRipples } from './GroundRipples';
 import { ImpactParticles } from './ImpactParticles';
+import { LaserBeams } from './LaserBeams';
+import { SmokeParticles } from './SmokeParticles';
+import { SnowParticles } from './SnowParticles';
 
 const TABLE_SIZE = 4;
 const INITIAL_CAPACITY = 512;
@@ -26,9 +34,24 @@ const COLORS_PER_SECTION = 12;
 const EFFECT_COLORS: Record<DominoEffect, number> = {
   spin: 0x2ecc71, // green so spin pieces read at a glance
   note: 0x3d8bfd, // bright blue for musical pieces
+  chime: 0x5fd4c8, // soft teal bell
+  drum: 0xc45c26, // warm drum copper
+  steelDrums: 0xf0b429, // bright steel-pan gold
   fountain: 0x00b4ff, // bright water blue for fountain pieces
   rocket: 0xe74c3c, // rocket red
   fire: 0xff4500, // ember orange (animated while burning)
+  confetti: 0xff4fa3, // festive pink
+  fireworks: 0x6c5ce7, // violet rocket shell
+  light: 0xfff1a8, // warm lamp yellow
+  bubbles: 0x8fd3ff, // airy sky blue
+  bounce: 0xff9f43, // springy orange
+  float: 0xc9a0ff, // soft lavender
+  smoke: 0x7a7a7a, // ash gray
+  siren: 0xff3b30, // alert red
+  volcano: 0xb83200, // lava red
+  laser: 0xff1744, // beam crimson
+  snow: 0xd6ecff, // frost white-blue
+  magnet: 0x5c6bc0, // steel purple-blue
 };
 
 export class SceneManager {
@@ -63,6 +86,14 @@ export class SceneManager {
   private ghostCapacity = 256;
   private readonly fireParticles = new FireParticles();
   private readonly fountainParticles = new FountainParticles();
+  private readonly confettiParticles = new ConfettiParticles();
+  private readonly fireworksParticles = new FireworksParticles();
+  private readonly bubbleParticles = new BubbleParticles();
+  private readonly smokeParticles = new SmokeParticles();
+  private readonly snowParticles = new SnowParticles();
+  private readonly laserBeams = new LaserBeams();
+  private readonly groundRipples = new GroundRipples();
+  private readonly dominoLights: DominoLights;
   private readonly impactParticles = new ImpactParticles();
 
   constructor(canvas: HTMLCanvasElement) {
@@ -149,7 +180,16 @@ export class SceneManager {
 
     this.scene.add(this.fireParticles.points);
     this.scene.add(this.fountainParticles.points);
+    this.scene.add(this.confettiParticles.points);
+    this.scene.add(this.fireworksParticles.points);
+    this.scene.add(this.bubbleParticles.points);
+    this.scene.add(this.smokeParticles.points);
+    this.scene.add(this.snowParticles.points);
+    this.scene.add(this.laserBeams.group);
+    this.scene.add(this.groundRipples.group);
     this.scene.add(this.impactParticles.points);
+
+    this.dominoLights = new DominoLights(this.scene);
 
     this.createTable();
     this.setupLighting();
@@ -310,9 +350,25 @@ export class SceneManager {
     if (effect !== 'fire') {
       this.fireParticles.removeSource(id);
     }
+    if (effect !== 'smoke') {
+      this.smokeParticles.removeSource(id);
+    }
+    if (effect !== 'light') {
+      this.dominoLights.removeSource(id);
+    }
+    if (effect !== 'bubbles') {
+      this.bubbleParticles.removeSource(id);
+    }
+    if (effect !== 'snow') {
+      this.snowParticles.removeSource(id);
+    }
 
     if (effect === 'fire') {
       this.tempColor.setHex(EFFECT_COLORS.fire);
+    } else if (effect === 'smoke') {
+      this.tempColor.setHex(EFFECT_COLORS.smoke);
+    } else if (effect === 'light') {
+      this.tempColor.setHex(EFFECT_COLORS.light);
     } else if (effect) {
       this.tempColor.setHex(EFFECT_COLORS[effect]);
     } else {
@@ -356,6 +412,10 @@ export class SceneManager {
     this.idToIndex.delete(id);
     this.idToBaseColor.delete(id);
     this.fireParticles.removeSource(id);
+    this.smokeParticles.removeSource(id);
+    this.snowParticles.removeSource(id);
+    this.dominoLights.removeSource(id);
+    this.bubbleParticles.removeSource(id);
     this.instanceCount--;
     this.mesh.count = this.instanceCount;
     this.matricesDirty = true;
@@ -377,6 +437,10 @@ export class SceneManager {
     this.mesh.setMatrixAt(index, this.dummy.matrix);
     this.matricesDirty = true;
     this.fireParticles.setSourcePosition(id, position.x, position.y, position.z);
+    this.smokeParticles.setSourcePosition(id, position.x, position.y, position.z);
+    this.snowParticles.setSourcePosition(id, position.x, position.y, position.z);
+    this.dominoLights.setPosition(id, position.x, position.y, position.z);
+    this.bubbleParticles.setSourcePosition(id, position.x, position.y, position.z);
   }
 
   resetDominoPose(id: number, x: number, y: number, z: number, rotY: number): void {
@@ -389,6 +453,10 @@ export class SceneManager {
     this.mesh.setMatrixAt(index, this.dummy.matrix);
     this.matricesDirty = true;
     this.fireParticles.setSourcePosition(id, x, y, z);
+    this.smokeParticles.setSourcePosition(id, x, y, z);
+    this.snowParticles.setSourcePosition(id, x, y, z);
+    this.dominoLights.setPosition(id, x, y, z);
+    this.bubbleParticles.setSourcePosition(id, x, y, z);
   }
 
   /** Highlight the trigger domino and show push direction. */
@@ -553,8 +621,54 @@ export class SceneManager {
     this.fountainParticles.update(dt);
   }
 
+  confettiBurst(x: number, y: number, z: number): void {
+    this.confettiParticles.confettiBurst(x, y, z);
+  }
+
+  updateConfetti(dt: number): void {
+    this.confettiParticles.update(dt);
+  }
+
+  launchFirework(x: number, y: number, z: number): void {
+    this.fireworksParticles.launchFirework(x, y, z);
+  }
+
+  updateFireworks(dt: number): void {
+    this.fireworksParticles.update(dt);
+  }
+
   burstImpact(x: number, y: number, z: number, strength = 0.5): void {
     this.impactParticles.burst(x, y, z, strength);
+  }
+
+  eruptVolcano(id: number): void {
+    const pos = this.dominoWorldPosition(id);
+    if (!pos) return;
+    this.fireParticles.ignite(id, pos.x, pos.y, pos.z, 0.85 + Math.random() * 0.15);
+    this.smokeParticles.ignite(id, pos.x, pos.y, pos.z);
+    this.burstImpact(pos.x, DOMINO.height * 0.48, pos.z, 1);
+    this.groundRipples.burst(pos.x, pos.z);
+    this.groundRipples.burst(pos.x, pos.z);
+  }
+
+  fireLaser(
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+  ): void {
+    this.laserBeams.fire(x1, y1, z1, x2, y2, z2);
+    this.burstImpact(x2, y2, z2, 0.55);
+  }
+
+  updateLasers(dt: number): void {
+    this.laserBeams.update(dt);
+  }
+
+  updateRipples(dt: number): void {
+    this.groundRipples.update(dt);
   }
 
   finaleImpact(x: number, y: number, z: number): void {
@@ -572,6 +686,69 @@ export class SceneManager {
     this.fireParticles.ignite(id, pos.x, pos.y, pos.z);
   }
 
+  igniteDominoLight(id: number): void {
+    const pos = this.dominoWorldPosition(id);
+    if (!pos) return;
+    this.dominoLights.ignite(id, pos.x, pos.y, pos.z);
+  }
+
+  igniteDominoBubbles(id: number): void {
+    const pos = this.dominoWorldPosition(id);
+    if (!pos) return;
+    this.bubbleParticles.ignite(id, pos.x, pos.y, pos.z);
+  }
+
+  igniteDominoSnow(id: number): void {
+    const pos = this.dominoWorldPosition(id);
+    if (!pos) return;
+    this.snowParticles.ignite(id, pos.x, pos.y, pos.z);
+  }
+
+  fireMagnetBeam(
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+  ): void {
+    this.laserBeams.fire(x1, y1, z1, x2, y2, z2, 0x8866ff);
+  }
+
+  updateSnow(dt: number): void {
+    this.snowParticles.update(dt);
+    for (const id of this.snowParticles.sourceIds()) {
+      const pos = this.dominoWorldPosition(id);
+      if (pos) this.snowParticles.setSourcePosition(id, pos.x, pos.y, pos.z);
+    }
+  }
+
+  igniteDominoSmoke(id: number): void {
+    const pos = this.dominoWorldPosition(id);
+    if (!pos) return;
+    this.smokeParticles.ignite(id, pos.x, pos.y, pos.z);
+  }
+
+  updateSmoke(dt: number): void {
+    this.smokeParticles.update(dt);
+    const t = performance.now() * 0.001;
+    for (const id of this.smokeParticles.sourceIds()) {
+      const index = this.idToIndex.get(id);
+      if (index === undefined) continue;
+      const pos = this.dominoWorldPosition(id);
+      if (pos) this.smokeParticles.setSourcePosition(id, pos.x, pos.y, pos.z);
+      const traits = this.smokeParticles.getTraits(id);
+      if (!traits) continue;
+      const flick =
+        0.55 +
+        0.45 * traits.strength * Math.sin(t * traits.puffHz + traits.phase);
+      const shade = 0.28 + 0.18 * flick;
+      this.tempColor.setRGB(shade, shade, shade + 0.04);
+      this.mesh.setColorAt(index, this.tempColor);
+      this.colorsDirty = true;
+    }
+  }
+
   updateFire(dt: number): void {
     this.fireParticles.update(dt);
     const t = performance.now() * 0.001;
@@ -580,21 +757,64 @@ export class SceneManager {
       if (index === undefined) continue;
       const pos = this.dominoWorldPosition(id);
       if (pos) this.fireParticles.setSourcePosition(id, pos.x, pos.y, pos.z);
-      const strength = this.fireParticles.getStrength(id) ?? 0.7;
-      const flick = 0.72 + 0.28 * strength * Math.sin(t * (9 + strength * 4) + id * 1.3);
-      this.tempColor.setRGB(1, 0.16 + 0.26 * flick, 0.02 + 0.08 * (1 - flick));
+      const traits = this.fireParticles.getTraits(id);
+      if (!traits) continue;
+      const flick =
+        0.68 +
+        0.32 *
+          traits.strength *
+          Math.sin(t * traits.flickerHz + traits.phase);
+      const green = 0.12 + 0.3 * flick * (0.55 + traits.warmth * 0.55);
+      const blue = 0.02 + 0.1 * (1 - flick) * (1 - traits.warmth * 0.8);
+      this.tempColor.setRGB(1, green, blue);
       this.mesh.setColorAt(index, this.tempColor);
       this.colorsDirty = true;
+    }
+  }
+
+  updateLight(_dt: number): void {
+    const t = performance.now() * 0.001;
+    this.dominoLights.update(t);
+    for (const id of this.dominoLights.sourceIds()) {
+      const index = this.idToIndex.get(id);
+      if (index === undefined) continue;
+      const pos = this.dominoWorldPosition(id);
+      if (pos) this.dominoLights.setPosition(id, pos.x, pos.y, pos.z);
+      const traits = this.dominoLights.getTraits(id);
+      if (!traits) continue;
+      const flick =
+        0.7 +
+        0.3 * traits.strength * Math.sin(t * traits.flickerHz + traits.phase);
+      const warm = traits.warmth * (0.85 + 0.15 * flick);
+      this.tempColor.setRGB(1, 0.88 + warm * 0.1, 0.55 + (1 - warm) * 0.42);
+      this.mesh.setColorAt(index, this.tempColor);
+      this.colorsDirty = true;
+    }
+  }
+
+  updateBubbles(dt: number): void {
+    this.bubbleParticles.update(dt);
+    for (const id of this.bubbleParticles.sourceIds()) {
+      const pos = this.dominoWorldPosition(id);
+      if (pos) this.bubbleParticles.setSourcePosition(id, pos.x, pos.y, pos.z);
     }
   }
 
   clearImpacts(): void {
     this.impactParticles.clear();
     this.fountainParticles.clear();
+    this.confettiParticles.clear();
+    this.fireworksParticles.clear();
+    this.bubbleParticles.clear();
+    this.snowParticles.clear();
+    this.laserBeams.clear();
+    this.groundRipples.clear();
   }
 
   clearFire(): void {
     this.fireParticles.clear();
+    this.smokeParticles.clear();
+    this.dominoLights.clear();
   }
 
   render(): void {
@@ -615,8 +835,17 @@ export class SceneManager {
     if (enabled) this.controls.update();
   }
 
+  /** Fixed overhead or free 3D navigation while laying out dominos. */
+  setLayoutControls(fixed = true): void {
+    if (fixed) {
+      this.setLayoutControlsFixed();
+    } else {
+      this.setLayoutControlsFree();
+    }
+  }
+
   /** Fixed overhead view for layout — pan and zoom only, no orbit. */
-  setLayoutControls(): void {
+  private setLayoutControlsFixed(): void {
     this.controls.enabled = true;
     this.controls.enableRotate = false;
     this.controls.enablePan = true;
@@ -630,6 +859,24 @@ export class SceneManager {
       RIGHT: THREE.MOUSE.PAN,
     };
     this.applySetupCamera();
+  }
+
+  /** Free 3D orbit while editing — keeps the current camera pose. */
+  private setLayoutControlsFree(): void {
+    this.controls.enabled = true;
+    this.controls.enableRotate = true;
+    this.controls.enablePan = true;
+    this.controls.enableZoom = true;
+    this.controls.minPolarAngle = 0;
+    this.controls.maxPolarAngle = Math.PI / 2.05;
+    this.controls.minDistance = 0.35;
+    this.controls.maxDistance = 12;
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    this.controls.update();
   }
 
   /** Free orbit for manual camera during playback. */

@@ -248,6 +248,58 @@ export class DominoManager {
     return this.dominos.find((d) => d.id === id);
   }
 
+  /** Next domino along the chain-forward axis (for laser targeting). */
+  findDownstreamNeighbor(
+    id: number,
+    neighbors: ReadonlyMap<number, number[]>,
+  ): DominoRecord | undefined {
+    const source = this.getById(id);
+    if (!source) return undefined;
+
+    const fwd = chainForward(source.rotY);
+    const neighborIds = neighbors.get(id) ?? [];
+    let best: DominoRecord | undefined;
+    let bestAlong = -Infinity;
+
+    for (const nid of neighborIds) {
+      const n = this.getById(nid);
+      if (!n) continue;
+      const dx = n.x - source.x;
+      const dz = n.z - source.z;
+      const along = dx * fwd.x + dz * fwd.z;
+      if (along > DOMINO.thickness && along > bestAlong) {
+        bestAlong = along;
+        best = n;
+      }
+    }
+
+    return best;
+  }
+
+  /** Closest other domino within range (for magnet targeting). */
+  findNearestNeighbor(
+    id: number,
+    maxDist = DOMINO.spacing * 3.2,
+  ): DominoRecord | undefined {
+    const source = this.getById(id);
+    if (!source) return undefined;
+
+    let best: DominoRecord | undefined;
+    let bestDist = Infinity;
+
+    for (const d of this.dominos) {
+      if (d.id === id) continue;
+      const dist = Math.hypot(d.x - source.x, d.z - source.z);
+      if (dist > maxDist || dist < DOMINO.thickness * 0.5) continue;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = d;
+      }
+    }
+
+    return best;
+  }
+
   /** Poses only — used by samples and simple callers. */
   toRecords(): LayoutPose[] {
     return this.dominos.map((d) => {

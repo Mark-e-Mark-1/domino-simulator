@@ -12,6 +12,12 @@ A 3D domino setup and knock-down simulator built with Three.js and Rapier physic
 
 ## Quick start
 
+**You cannot run the project by double-clicking `index.html`.** The app uses
+TypeScript modules and WebAssembly physics, which browsers only load when served
+over `http://localhost` (not `file://`).
+
+From the project folder:
+
 ```bash
 npm install
 npm run dev
@@ -19,15 +25,29 @@ npm run dev
 
 Open the URL shown in the terminal (usually `http://localhost:5173`).
 
+**Windows:** double-click `run-dev.cmd` in the project folder to install
+dependencies (first run only) and start the dev server.
+
+### Other ways to run locally
+
+| Command | When to use |
+|---------|-------------|
+| `npm run dev` | Editing the project (live reload) |
+| `npm run build:local` then `npm run preview` | Test the production build locally |
+| GitHub Pages | https://mark-e-mark-1.github.io/Mark-e-Mark/domino-simulator/ |
+
+`npm run build:local` uses relative asset paths (`./`) so a built copy in
+`dist/` can also be served by any simple static file server if needed.
+
 ## Controls
 
 | Input | Action |
 |-------|--------|
-| **1 / 2 / 3 / 4 / 5** | Place / Line / Curve / Delete / Start tool |
+| **1 / 2 / 3 / 4 / 5** | Place / Line / Curve / Delete / Change Start tool |
 | **Click table** | Place domino (Place tool) |
 | **Click twice** | Draw a line of dominos (Line tool) |
 | **Click waypoints, Enter** | Smooth curved chain (Curve tool) |
-| **Click domino** | Delete (Delete tool) or set start (Start tool) |
+| **Click domino** | Delete (Delete tool) or change start (Change Start tool) |
 | **Ctrl+Z / Ctrl+Y** | Undo / redo |
 | **Space** or **▶ Play** | Start the chain reaction |
 | **R** or **↺ Reset** | Restore layout after playback |
